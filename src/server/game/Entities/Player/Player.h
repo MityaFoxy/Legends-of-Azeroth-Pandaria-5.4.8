@@ -2134,6 +2134,8 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
     bool IsAffectedBySpellmod(SpellInfo const* spellInfo, SpellModifier* mod, Spell* spell = NULL);
     template <class T> void ApplySpellMod(uint32 spellId, SpellModOp op, T &basevalue, Spell* spell = NULL);
     void ApplyCostSpellMod(uint32 spellId, int32& baseValue);
+    // Read-only projection. Never sorts live modifiers or consumes aura charges.
+    float PreviewSpellMod(uint32 spellId, SpellModOp op, float baseValue);
     void RemoveSpellMods(Spell* spell);
     void RestoreSpellMods(Spell* spell, uint32 ownerAuraId = 0, Aura* aura = NULL);
     void RestoreAllSpellMods(uint32 ownerAuraId = 0, Aura* aura = NULL);

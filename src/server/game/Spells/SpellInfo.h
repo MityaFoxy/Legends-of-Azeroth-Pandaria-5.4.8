@@ -259,6 +259,8 @@ public:
     bool IsTargetingChain(Unit* caster) const;
 
     int32 CalcValue(Unit const* caster = nullptr, int32 const* basePoints = nullptr, Unit const* target = nullptr, Item const* castItem = nullptr) const;
+    int32 PreviewValue(Unit const* caster, Unit const* target = nullptr) const;
+    int32 CalculateValue(Unit const* caster, int32 const* basePoints, Unit const* target, Item const* castItem, bool preview) const;
     int32 CalcBaseValue(int32 value) const;
     float CalcBonusMultiplier(Unit* caster, Spell* spell = NULL) const;
     float CalcValueMultiplier(Unit* caster, Spell* spell = NULL) const;
@@ -507,6 +509,8 @@ class SpellInfo
         SpellPowerEntry const* GetSpellPowerEntry(Unit* caster) const;
         Powers GetPowerType(Unit const* caster, int32* powerEntryIndex = nullptr) const;
         int32 CalcPowerCost(Unit const* caster, SpellSchoolMask schoolMask, int32 powerEntryIndex = -1) const;
+        int32 PreviewPowerCost(Unit const* caster, SpellSchoolMask schoolMask, int32 powerEntryIndex = -1) const;
+        int32 CalculatePowerCost(Unit const* caster, SpellSchoolMask schoolMask, int32 powerEntryIndex, bool preview) const;
 
         bool IsRanked() const;
         uint8 GetRank() const;

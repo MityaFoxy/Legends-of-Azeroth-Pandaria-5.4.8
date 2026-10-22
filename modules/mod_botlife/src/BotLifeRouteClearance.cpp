@@ -17,12 +17,19 @@ RouteClearance::RouteClearance(PlayerbotAI& ai, QuestHunt& hunt)
 
 bool RouteClearance::Start(uint32_t blocker)
 {
-    if (Active() || !blocker || _attempted.size() >= 4 || _attempted.count(blocker) || _spentMs >= 180000 || _hunt.IsFighting())
+    if (Active() || !blocker || _hunt.IsFighting())
         return false;
     if (_checked && GetMSTimeDiffToNow(_checkedAt) < 5000)
         return false; // Bound repeated rejected assessments, including different blockers.
     _checked = true;
     _checkedAt = getMSTime();
+    if (_attempted.size() >= 4 || _attempted.count(blocker) || _spentMs >= 180000)
+    {
+        TC_LOG_INFO("playerbots.botlife", "BotLife clearance guid={} event=reject spawn={} reason={} attempts={} spentMs={}",
+            _bot.GetGUID().GetCounter(), blocker, _attempted.size() >= 4 ? "attempt-budget" :
+                _spentMs >= 180000 ? "time-budget" : "already-attempted", _attempted.size(), _spentMs);
+        return false;
+    }
     auto target = _hunt.RouteObstacle(blocker, true);
     if (!target)
     {
@@ -73,6 +80,8 @@ ClearanceResult RouteClearance::Update(uint32_t elapsed)
 {
     if (!Active())
         return ClearanceResult::Failed;
+    if (_engaged && GetMSTimeDiffToNow(_engagedAt) >= 30000 && _hunt.CancelUnstartedAttack(*_target))
+        return Finish(false, "attack-not-started");
     if (_hunt.IsFighting())
         return ClearanceResult::Running; // Never retarget or move through another pack during combat.
     Creature* enemy = _bot.GetMap()->GetCreatureBySpawnId(_target->guid);

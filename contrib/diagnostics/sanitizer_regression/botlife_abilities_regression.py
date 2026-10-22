@@ -27,9 +27,11 @@ mocks = r'''
 #include <string>
 #include <cassert>
 #include <utility>
+#include <limits>
 using uint32=uint32_t;
 constexpr uint32 CLASS_SHAMAN=7, SPEC_SHAMAN_ENHANCEMENT=263, PLAYERSPELL_REMOVED=2;
 constexpr uint32 BASE_ATTACK=0, OFF_ATTACK=1, BOT_STATE_COMBAT=1, POWER_MANA=0;
+constexpr uint32 SPELL_ATTR1_DRAIN_ALL_POWER=2, SPELL_ATTR4_SPELL_VS_EXTEND_COST=4;
 template<class... T> void Log(char const*, char const*, T const&...) {}
 #define TC_LOG_INFO(...) Log(__VA_ARGS__)
 struct Power { uint32 PowerType=0,Cost=20; float CostPercentage=5; uint32 RequiredAura=0; };
@@ -40,6 +42,7 @@ struct Effect {
     bool IsTargetingArea() const { return area; }
 };
 struct SpellInfo {
+    uint32 AttributesEx=0,AttributesEx4=0;
     uint32 Id=0,StartRecoveryTime=1500; bool passive=false;
     uint32 cast=0,recovery=8000; std::array<Effect,3> Effects;
     std::vector<Power const*> SpellPowers;
@@ -106,6 +109,31 @@ struct PlayerbotAI {
 tests = r'''
 int main() {
     using namespace BotLife;
+    std::vector<AbilityPower> powers{{0,20,5,0,false}, {0,30,10,7,false}, {0,40,2,0,false}};
+    auto cost=ReadAbilityBaseCost(powers,600,false,false);
+    assert(cost.valid && cost.selectedPower==2 && cost.mana==52);
+    powers[1].auraPresent=true;
+    cost=ReadAbilityBaseCost(powers,600,false,false);
+    assert(cost.valid && cost.selectedPower==1 && cost.mana==90);
+    powers[2].requiredAura=8; powers[2].auraPresent=true;
+    assert(ReadAbilityBaseCost(powers,600,false,false).selectedPower==1);
+    assert(!ReadAbilityBaseCost(powers,600,true,false).valid);
+    assert(!ReadAbilityBaseCost(powers,600,false,true).valid);
+    assert(!ReadAbilityBaseCost({},600,false,false).valid);
+    powers={{0,0,0,7,false}};
+    assert(!ReadAbilityBaseCost(powers,600,false,false).valid);
+    powers={{-2,10,0,0,false}};
+    assert(!ReadAbilityBaseCost(powers,600,false,false).valid);
+    powers={{0,20,2.5f,0,false}};
+    assert(ReadAbilityBaseCost(powers,101,false,false).mana==22);
+    powers[0].percent=std::numeric_limits<float>::quiet_NaN();
+    assert(!ReadAbilityBaseCost(powers,600,false,false).valid);
+    powers[0].percent=-1;
+    assert(!ReadAbilityBaseCost(powers,600,false,false).valid);
+    powers[0].percent=100; powers[0].flat=1;
+    assert(!ReadAbilityBaseCost(powers,0xffffffffu,false,false).valid);
+    powers={{0,0,0,0,false}};
+    assert(ReadAbilityBaseCost(powers,600,false,false).valid);
     Player bot; AiObjectContext context; PlayerbotAI ai{&bot,&context};
     assert(ReadEnhancementAbilities(ai).size()==12);
     assert(context.calls==12);
@@ -138,6 +166,7 @@ int main() {
     assert(s[0].effects[2].base==450 && s[0].effects[2].scaling==0.5f);
     assert(s[0].powers.size()==2 && s[0].powers[0].flat==20 && s[0].powers[0].percent==5);
     assert(!s[0].powers[1].auraPresent);
+    assert(s[0].baseCost.valid && s[0].baseCost.mana==50 && s[0].baseCost.selectedPower==0);
     assert(s[6].baseCastMs==2500 && !s[6].active); // Resolver alone is not knowledge.
     assert(std::string(s[6].condition)=="maelstrom-weapon-4-trigger");
     bot.auras.insert(123); bot.cooldown[17364]=7000;
@@ -145,6 +174,7 @@ int main() {
     s=ReadEnhancementAbilities(ai);
     assert(s[0].disabled && !s[0].meleeStrategy && !s[0].weaponReady);
     assert(!s[0].cooldownReady && s[0].cooldownMs==7000 && s[0].powers[1].auraPresent);
+    assert(s[0].baseCost.valid && s[0].baseCost.selectedPower==1);
     assert(!s[4].weaponReady);
     bot.off=true; bot.offAllowed=false;
     assert(!ReadEnhancementAbilities(ai)[4].weaponReady);
@@ -173,6 +203,6 @@ with tempfile.TemporaryDirectory(prefix="loa-abilities-") as directory:
     cpp.write_text(mocks + body + tests)
     subprocess.run([sys.argv[2], "-std=c++20", "-O1", "-g", "-UNDEBUG",
                     "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-I", str(module),
-                    str(cpp), "-o", str(binary)], check=True)
+                    str(cpp), str(module / "BotLifeAbilityCost.cpp"), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("BotLife read-only Enhancement ability snapshots passed")

@@ -27,6 +27,7 @@ powers = powers[:powers.index("\n};") + 3]
 source = r'''
 #include <cassert>
 #include <cstdint>
+#include <cmath>
 #include <vector>
 using uint32 = std::uint32_t;
 using int32 = std::int32_t;
@@ -37,6 +38,7 @@ constexpr uint32 SPELL_ATTR4_SPELL_VS_EXTEND_COST = 0x400;
 constexpr uint32 SPELL_ATTR3_REQ_OFFHAND = 0x1000000;
 constexpr uint32 SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION = 0x80000;
 constexpr int SPELLMOD_COST2 = 34;
+constexpr int SPELLMOD_COST = 14;
 enum WeaponAttackType { BASE_ATTACK, OFF_ATTACK };
 enum { SPELL_AURA_MOD_POWER_COST_SCHOOL, SPELL_AURA_MOD_POWER_COST_SCHOOL_PCT };
 #define TC_LOG_ERROR(...) ((void)0)
@@ -53,8 +55,10 @@ struct AuraEffect
 struct Player
 {
     int32 adjustment = 0;
-    void ApplyCostSpellMod(uint32, int32& cost) { cost += adjustment; }
-    void ApplySpellMod(uint32, int, int32& cost) { cost += adjustment; }
+    int liveCalls = 0;
+    void ApplyCostSpellMod(uint32, int32& cost) { ++liveCalls; cost += adjustment; }
+    void ApplySpellMod(uint32, int, int32& cost) { ++liveCalls; cost += adjustment; }
+    float PreviewSpellMod(uint32, int, float cost) { return cost + adjustment; }
 };
 struct Unit
 {
@@ -92,8 +96,10 @@ struct SpellInfo
     uint32 AttributesEx4 = 0, SpellLevel = 1;
     std::vector<SpellPowerEntry const*> SpellPowers;
     int32 CalcPowerCost(Unit const*, SpellSchoolMask, int32 = -1) const;
+    int32 PreviewPowerCost(Unit const*, SpellSchoolMask, int32 = -1) const;
+    int32 CalculatePowerCost(Unit const*, SpellSchoolMask, int32, bool) const;
 };
-''' + method(spell_source, "int32 SpellInfo::CalcPowerCost(") + r'''
+''' + method(spell_source, "int32 SpellInfo::CalcPowerCost(") + method(spell_source, "int32 SpellInfo::PreviewPowerCost(") + method(spell_source, "int32 SpellInfo::CalculatePowerCost(") + r'''
 int main()
 {
     Unit caster;
@@ -112,6 +118,9 @@ int main()
     Player owner{7};
     caster.owner = &owner;
     assert(spell.CalcPowerCost(&caster, 1) == 127);
+    int const calls = owner.liveCalls;
+    assert(spell.PreviewPowerCost(&caster, 1) == 127);
+    assert(owner.liveCalls == calls);
     caster.owner = nullptr;
     caster.flat = {&flat};
     // Ordinary resource masks preserve both the flat and percentage filters.

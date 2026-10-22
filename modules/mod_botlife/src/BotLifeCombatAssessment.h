@@ -15,5 +15,10 @@ struct CombatAssessment
 // Native autoattack fields already include offhand penalties. No speculative
 // spell/rotation, crit, pet or healing bonus is added to this physical baseline.
 CombatAssessment AssessRouteOpponent(Player& bot, Creature& enemy, bool recovering = true);
+
+// Future socialization boundary: a failed solo attempt may request assistance.
+// Disabled deliberately: never invite players, create a group or grant a combat
+// exemption here. Callers must continue to avoid/replan when it returns false.
+inline bool RequestCombatAssistance(Player&, Creature&) { return false; }
 }
 #endif
