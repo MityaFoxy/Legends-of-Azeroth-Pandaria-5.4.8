@@ -531,6 +531,16 @@ bool SpellEffectInfo::IsTargetingChain(Unit* caster) const
 
 int32 SpellEffectInfo::CalcValue(Unit const* caster, int32 const* bp, Unit const* target, Item const* castItem) const
 {
+    return CalculateValue(caster, bp, target, castItem, false);
+}
+
+int32 SpellEffectInfo::PreviewValue(Unit const* caster, Unit const* target) const
+{
+    return CalculateValue(caster, nullptr, target, nullptr, true);
+}
+
+int32 SpellEffectInfo::CalculateValue(Unit const* caster, int32 const* bp, Unit const* target, Item const* castItem, bool preview) const
+{
     float basePointsPerLevel = RealPointsPerLevel;
     float basePoints = bp ? *bp : BasePoints;
     float comboDamage = PointsPerComboPoint;
@@ -597,7 +607,8 @@ int32 SpellEffectInfo::CalcValue(Unit const* caster, int32 const* bp, Unit const
                 if (DeltaScalingMultiplier)
                 {
                     float delta = DeltaScalingMultiplier * ScalingMultiplier * multiplier * 0.5f;
-                    basePoints += frand(-delta, delta);
+                    if (!preview)
+                        basePoints += frand(-delta, delta);
                 }
 
                 if (ComboScalingMultiplier)
@@ -626,7 +637,7 @@ int32 SpellEffectInfo::CalcValue(Unit const* caster, int32 const* bp, Unit const
             default:
             {
                 // range can have positive (1..rand) and negative (rand..1) values, so order its for irand
-                int32 randvalue = (randomPoints >= 1)
+                int32 randvalue = preview ? int32((double(randomPoints) + 1.0) * 0.5) : (randomPoints >= 1)
                     ? irand(1, randomPoints)
                     : irand(randomPoints, 1);
 
@@ -646,7 +657,16 @@ int32 SpellEffectInfo::CalcValue(Unit const* caster, int32 const* bp, Unit const
             if (uint8 comboPoints = caster->m_movedPlayer->GetComboPoints())
                 value += comboDamage * comboPoints;
 
-        value = caster->ApplyEffectModifiers(_spellInfo, _effIndex, value);
+        if (!preview)
+            value = caster->ApplyEffectModifiers(_spellInfo, _effIndex, value);
+        else if (Player* owner = caster->GetSpellModOwner())
+        {
+            value = owner->PreviewSpellMod(_spellInfo->Id, SPELLMOD_ALL_EFFECTS, value);
+            SpellModOp const operations[] = {SPELLMOD_EFFECT1, SPELLMOD_EFFECT2, SPELLMOD_EFFECT3,
+                SPELLMOD_EFFECT4, SPELLMOD_EFFECT5};
+            if (_effIndex < 5)
+                value = owner->PreviewSpellMod(_spellInfo->Id, operations[_effIndex], value);
+        }
         // TODO: I even don't know what is this shit
         // amount multiplication based on caster's level
         if (!_spellInfo->GetSpellScaling() && !basePointsPerLevel && (_spellInfo->Attributes & SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION && _spellInfo->SpellLevel))
@@ -656,6 +676,8 @@ int32 SpellEffectInfo::CalcValue(Unit const* caster, int32 const* bp, Unit const
         }
     }
 
+    if (preview && (!std::isfinite(value) || double(value) > 2147483647.0 || double(value) < -2147483648.0))
+        return 0;
     return int32(std::round(value));
 }
 
@@ -2611,6 +2633,16 @@ Powers SpellInfo::GetPowerType(Unit const* caster, int32* powerEntryIndex) const
 
 int32 SpellInfo::CalcPowerCost(Unit const* caster, SpellSchoolMask schoolMask, int32 powerEntryIndex) const
 {
+    return CalculatePowerCost(caster, schoolMask, powerEntryIndex, false);
+}
+
+int32 SpellInfo::PreviewPowerCost(Unit const* caster, SpellSchoolMask schoolMask, int32 powerEntryIndex) const
+{
+    return CalculatePowerCost(caster, schoolMask, powerEntryIndex, true);
+}
+
+int32 SpellInfo::CalculatePowerCost(Unit const* caster, SpellSchoolMask schoolMask, int32 powerEntryIndex, bool preview) const
+{
     SpellPowerEntry const* entry = nullptr;
     if (powerEntryIndex == -1)
     {
@@ -2734,9 +2766,29 @@ int32 SpellInfo::CalcPowerCost(Unit const* caster, SpellSchoolMask schoolMask, i
     {
         // FIXME
         if (powerEntryIndex == 0)
-            modOwner->ApplyCostSpellMod(Id, powerCost);
+        {
+            if (preview)
+            {
+                float const projected = modOwner->PreviewSpellMod(Id, SPELLMOD_COST, float(powerCost));
+                if (!std::isfinite(projected) || double(projected) > 2147483647.0 || double(projected) < -2147483648.0)
+                    return -1;
+                powerCost = int32(projected);
+            }
+            else
+                modOwner->ApplyCostSpellMod(Id, powerCost);
+        }
         else if (powerEntryIndex == 1)
-            modOwner->ApplySpellMod(Id, SPELLMOD_COST2, powerCost);
+        {
+            if (preview)
+            {
+                float const projected = modOwner->PreviewSpellMod(Id, SPELLMOD_COST2, float(powerCost));
+                if (!std::isfinite(projected) || double(projected) > 2147483647.0 || double(projected) < -2147483648.0)
+                    return -1;
+                powerCost = int32(projected);
+            }
+            else
+                modOwner->ApplySpellMod(Id, SPELLMOD_COST2, powerCost);
+        }
     }
 
     if (!caster->IsControlledByPlayer())

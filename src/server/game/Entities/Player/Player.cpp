@@ -23121,6 +23121,62 @@ void Player::RestoreAllSpellMods(uint32 ownerAuraId, Aura* aura)
             RestoreSpellMods(m_currentSpells[i], ownerAuraId, aura);
 }
 
+float Player::PreviewSpellMod(uint32 spellId, SpellModOp op, float baseValue)
+{
+    if (op >= MAX_SPELLMOD)
+        return baseValue;
+    SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId);
+    if (!info)
+        return baseValue;
+    SpellModList modifiers = m_spellMods[op];
+    if (op == SPELLMOD_COST)
+        modifiers.sort([](SpellModifier const* lhs, SpellModifier const* rhs)
+        {
+            if (rhs->type == SPELLMOD_PCT)
+            {
+                if (lhs->value > 0 && rhs->value < 0)
+                    return true;
+                if (rhs->value > 0 && lhs->value < 0)
+                    return false;
+                if (lhs->spellId == 135700)
+                    return false;
+                if (rhs->spellId == 69369)
+                    return true;
+                if (int32(lhs->value) == -100)
+                    return true;
+            }
+            return false;
+        });
+    float multiplier = 1.0f;
+    float flat = 0.0f;
+    for (SpellModifier* mod : modifiers)
+    {
+        if (!IsAffectedBySpellmod(info, mod, nullptr) || mod->charges == -1)
+            continue;
+        // A forecast must not repeat a one-charge benefit on every future cast.
+        if (mod->ownerAura && mod->ownerAura->IsUsingCharges())
+        {
+            bool const smallerIsBetter = op == SPELLMOD_COST || op == SPELLMOD_COST2 ||
+                op == SPELLMOD_CASTING_TIME || op == SPELLMOD_COOLDOWN;
+            if (smallerIsBetter ? mod->value < 0 : mod->value > 0)
+                continue;
+        }
+        if (mod->type == SPELLMOD_FLAT)
+            flat += mod->value;
+        else if (mod->type == SPELLMOD_PCT)
+        {
+            if (baseValue == 0)
+                continue;
+            if (op == SPELLMOD_CASTING_TIME && baseValue >= 10000 && mod->value <= -100)
+                continue;
+            AddPct(multiplier, mod->value);
+        }
+        if (op == SPELLMOD_COST && multiplier <= 0)
+            break;
+    }
+    return (baseValue + flat) * multiplier;
+}
+
 void Player::ApplyCostSpellMod(uint32 spellId, int32& basevalue)
 {
     m_spellMods[SPELLMOD_COST].sort([](SpellModifier const* lhs, SpellModifier const* rhs)

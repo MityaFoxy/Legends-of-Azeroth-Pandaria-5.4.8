@@ -106,6 +106,9 @@ std::vector<AbilitySnapshot> ReadEnhancementAbilities(PlayerbotAI& ai)
                 if (power)
                     snapshot.powers.push_back({int32_t(power->PowerType), power->Cost, power->CostPercentage,
                         power->RequiredAura, power->RequiredAura && bot->HasAura(power->RequiredAura)});
+            snapshot.baseCost = ReadAbilityBaseCost(snapshot.powers, bot->GetCreateMana(),
+                (spell->AttributesEx & SPELL_ATTR1_DRAIN_ALL_POWER) != 0,
+                (spell->AttributesEx4 & SPELL_ATTR4_SPELL_VS_EXTEND_COST) != 0);
             ReadEffects(*spell, snapshot.effects);
             // One level only: expose Stormstrike's weapon children, never walk
             // an unbounded/cyclic trigger graph or execute script effects.
@@ -136,6 +139,9 @@ void LogEnhancementAbilities(PlayerbotAI& ai)
         for (AbilityPower const& p : s.powers)
             TC_LOG_INFO("playerbots.botlife", "BotLife ability-power guid={} spell={} type={} baseFlat={} basePercent={} requiredAura={} auraPresent={}",
                 bot.GetGUID().GetCounter(), s.resolvedId, p.type, p.flat, p.percent, p.requiredAura, p.auraPresent);
+        TC_LOG_INFO("playerbots.botlife", "BotLife ability-base-cost guid={} spell={} valid={} selectedRow={} mana={} reason={} finalCostVerified=false",
+            bot.GetGUID().GetCounter(), s.resolvedId, s.baseCost.valid, s.baseCost.selectedPower,
+            s.baseCost.mana, s.baseCost.reason);
         for (AbilityEffect const& e : s.effects)
             TC_LOG_INFO("playerbots.botlife", "BotLife ability-effect guid={} actionSpell={} spell={} index={} effect={} aura={} trigger={} rawBase={} dieSides={} scaling={} coefficient={} area={}",
                 bot.GetGUID().GetCounter(), s.resolvedId, e.spell, e.index, e.effect, e.aura, e.trigger, e.base, e.dieSides, e.scaling, e.coefficient, e.area);

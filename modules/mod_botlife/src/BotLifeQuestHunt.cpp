@@ -1,6 +1,7 @@
 #include "BotLifeQuestHunt.h"
 #include "BotLifeReadiness.h"
 #include "BotLifeCombatAssessment.h"
+#include "BotLifeAbilityForecast.h"
 
 #include "Creature.h"
 #include "Log.h"
@@ -9,6 +10,7 @@
 #include "MoveSpline.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include "AiObjectContext.h"
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -128,6 +130,7 @@ bool QuestHunt::Engage(QuestSpawn const& target)
     if (!enemy)
         return false;
     CombatAssessment const assessment = AssessRouteOpponent(*bot, *enemy, false);
+    LogAbilityForecast(*bot, *enemy, assessment.mainhandDps + assessment.offhandDps);
     if (!assessment.allowed || !Attack(enemy))
         return false; // Existing Playerbots engine owns spells, chase and melee.
     TC_LOG_INFO("playerbots.botlife", "BotLife assessment guid={} spawn={} allowed=true reason={} model={} mainhand={} offhand={} outgoingDps={} incomingDps={} seconds={} incoming={}",
@@ -146,5 +149,24 @@ bool QuestHunt::IsAlive(QuestSpawn const& target) const
 bool QuestHunt::IsFighting() const
 {
     return bot->IsInCombat() || bot->GetVictim() || botAI->GetState() == BOT_STATE_COMBAT;
+}
+
+bool QuestHunt::CancelUnstartedAttack(QuestSpawn const& target)
+{
+    Creature* enemy = Resolve(*bot, target);
+    // Only unwind the exact attack handed off by this executor. Never stop a
+    // real fight, a cast, movement, or a target subsequently selected by base AI.
+    if (!enemy || !enemy->IsAlive() || bot->IsInCombat() || enemy->IsInCombat() ||
+        bot->IsNonMeleeSpellCasted(false) || !bot->movespline->Finalized() ||
+        bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != IDLE_MOTION_TYPE ||
+        (bot->GetVictim() && bot->GetVictim() != enemy) || context->GetValue<Unit*>("current target")->Get() != enemy)
+        return false;
+    bot->AttackStop();
+    context->GetValue<Unit*>("current target")->Set(nullptr);
+    if (botAI->GetState() == BOT_STATE_COMBAT)
+        botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
+    TC_LOG_INFO("playerbots.botlife", "BotLife attack guid={} spawn={} event=cancel reason=attack-not-started",
+        bot->GetGUID().GetCounter(), target.guid);
+    return true;
 }
 }

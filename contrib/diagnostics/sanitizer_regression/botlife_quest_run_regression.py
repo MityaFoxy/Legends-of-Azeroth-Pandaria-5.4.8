@@ -43,6 +43,7 @@ uint32 GetMSTimeDiffToNow(uint32 start) { return clockMs-start; }
 constexpr uint32 UNIT_STATE_ROOT=1, UNIT_STATE_STUNNED=2, UNIT_STATE_LOST_CONTROL=4;
 constexpr uint32 QUEST_FLAGS_PARTY_ACCEPT=8, MAX_QUEST_LOG_SIZE=25;
 constexpr uint32 BOT_STATE_COMBAT=1;
+constexpr uint32 BOT_STATE_NON_COMBAT=0;
 constexpr uint32 IDLE_MOTION_TYPE=0;
 constexpr uint32 UNIT_FIELD_MIN_DAMAGE=0, UNIT_FIELD_MAX_DAMAGE=1;
 constexpr uint32 UNIT_FIELD_MIN_OFF_HAND_DAMAGE=2, UNIT_FIELD_MAX_OFF_HAND_DAMAGE=3;
@@ -132,6 +133,7 @@ struct Player : DamageStats {
     bool IsNonMeleeSpellCasted(bool) const { return casting; }
     bool IsMounted() const { return mounted; } float GetHealthPct() const { return health; }
     Creature* GetVictim() const { return victim; }
+    void AttackStop() { victim=nullptr; }
     uint32 GetMapId() const { return snapshot.mapId; } uint32 GetPhaseMask() const { return snapshot.phaseMask; }
     uint32 GetInstanceId() const { return 0; } uint32 GetLevel() const { return 10; }
     float GetPositionX() const { return snapshot.x; } float GetPositionY() const { return snapshot.y; } float GetPositionZ() const { return snapshot.z; }
@@ -158,17 +160,23 @@ struct Player : DamageStats {
     bool CanRewardQuest(Quest const*,uint32,bool) { ++inventoryChecks; return inventory; }
     void RewardQuest(Quest const*,uint32,Creature*) { ++rewards; if(rewardEffect) snapshot.progress=BotLife::QuestProgress::Rewarded; }
 };
+using Unit=Creature;
+struct TargetValue { Unit* value=nullptr; Unit* Get() { return value; } void Set(Unit* p) { value=p; } };
+struct MockContext { TargetValue target; template<class T> TargetValue* GetValue(char const*) { return &target; } };
 struct PlayerbotAI {
     Player* bot; uint32 state=0,attacks=0;
+    MockContext context;
+    void ChangeEngine(uint32 s) { state=s; }
     Player* GetBot() { return bot; } uint32 GetState() const { return state; }
 };
 class AttackAction {
 protected:
-    PlayerbotAI* botAI; Player* bot;
-    AttackAction(PlayerbotAI* ai,char const*) : botAI(ai),bot(ai->bot) { }
-    bool Attack(Creature* target) { assert(target); ++botAI->attacks; bot->victim=target; botAI->state=BOT_STATE_COMBAT; return true; }
+    PlayerbotAI* botAI; Player* bot; MockContext* context;
+    AttackAction(PlayerbotAI* ai,char const*) : botAI(ai),bot(ai->bot),context(&ai->context) { }
+    bool Attack(Creature* target) { assert(target); ++botAI->attacks; bot->victim=target; context->target.value=target; botAI->state=BOT_STATE_COMBAT; return true; }
 };
 namespace BotLife {
+void LogAbilityForecast(Player&, Creature&, float) {}
 void LogEnhancementAbilities(PlayerbotAI&) {}
 bool ProvisionMissingEquipment(PlayerbotAI&, char const*&) { return true; }
 bool allowed=true;
@@ -207,6 +215,8 @@ Readiness ReadCombatReadiness(Player& bot) {
 class QuestSafety {
 public:
     static inline bool safe=true, stagingSafe=true;
+    static inline bool offerDetour=false;
+    static inline bool pendingDetour=false;
     static inline uint32 blockedTarget=0,blocker=0;
     uint32 target=0;
     explicit QuestSafety(Player&) { }
@@ -216,6 +226,10 @@ public:
     uint32 Blocker() const { return blocker; }
     char const* Reason() const { return blocker?"hostile-on-route":"none"; }
     void RememberDeath() { }
+    bool DetourPending() const { return pendingDetour; }
+    std::optional<QuestSpawn> FindDetour(QuestSpawn const&) {
+      if (!offerDetour) return std::nullopt;
+      offerDetour=false; return QuestSpawn{0,0,1,1,50,50,0}; }
 };
 enum class PreparationResult { Ready, Waiting, Failed };
 class QuestPreparation {
@@ -241,7 +255,7 @@ struct Scene {
     QuestPlanData data; QuestSpawn ender{10,20,1,1,100,0,0};
     std::unique_ptr<ActivityExecutor> run;
     Scene() {
-      QuestSafety::safe=QuestSafety::stagingSafe=true;
+      QuestSafety::safe=QuestSafety::stagingSafe=true; QuestSafety::offerDetour=QuestSafety::pendingDetour=false;
       QuestSafety::blockedTarget=QuestSafety::blocker=0;
       manager={}; allowed=true; eligible={6}; clockMs=1;
       NativeTravelMovement::moves=0; NativeTravelMovement::route=NativeTravelMovement::valid=true; NativeTravelMovement::lost=NativeTravelMovement::unsafe=false;
@@ -254,6 +268,69 @@ struct Scene {
     ActivityResult tick(uint32 elapsed=1) { clockMs+=elapsed; return run->Update(ai,elapsed); }
 };
 int main() {
+    { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
+      assert(clear.Start(11)); assert(clear.Update(1)==ClearanceResult::Running && s.ai.attacks==1);
+      clockMs+=29999; assert(clear.Update(1)==ClearanceResult::Running && s.bot.victim);
+      ++clockMs; assert(clear.Update(1)==ClearanceResult::Failed && !s.bot.victim && !clear.Active()); }
+    { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
+      assert(clear.Start(11)); clear.Update(1); s.bot.combat=true;
+      clockMs+=300000; assert(clear.Update(1)==ClearanceResult::Running && s.bot.victim && clear.Active()); }
+    for(int guard=0;guard<7;++guard) {
+      Scene s; QuestHunt hunt(s.ai); auto target=s.data.objectives[0].candidates[0];
+      assert(hunt.Engage(target));
+      switch(guard) {
+        case 1:s.bot.combat=true;break; case 2:s.enemy.combat=true;break;
+        case 3:s.bot.casting=true;break; case 4:s.bot.spline.done=false;break;
+        case 5:s.ai.context.target.value=nullptr;break; case 6:s.bot.motion.type=1;break;
+      }
+      assert(hunt.CancelUnstartedAttack(target)==(guard==0));
+      if(!guard) assert(!s.bot.victim && s.ai.state==BOT_STATE_NON_COMBAT);
+      else assert(s.bot.victim==&s.enemy && s.ai.state==BOT_STATE_COMBAT);
+    }
+    { Scene s; s.start(); s.tick(); assert(s.ai.attacks==1);
+      s.tick(29999); assert(s.bot.victim);
+      s.tick(); assert(!s.bot.victim && s.ai.state==BOT_STATE_NON_COMBAT); }
+    { Scene s; Creature obstacle=s.enemy; s.bot.map.creatures[12]=&obstacle;
+      QuestSafety::blockedTarget=11; QuestSafety::blocker=12; QuestSafety::pendingDetour=true;
+      s.start(); s.tick(); s.tick(5000);
+      assert(!s.ai.attacks && !NativeTravelMovement::moves && s.run->HoldsNonCombat());
+      QuestSafety::pendingDetour=false; QuestSafety::offerDetour=true;
+      s.tick(5000); s.tick(); assert(NativeTravelMovement::moves==1 && !s.ai.attacks); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::NotTaken;
+      QuestSafety::blockedTarget=10; s.start(); s.tick();
+      assert(s.tick(180000)==ActivityResult::Failed && !s.bot.accepts && !s.bot.rewards); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::NotTaken;
+      QuestSafety::blockedTarget=10; s.start(); s.tick();
+      for (int i=0;i<4;++i) { s.bot.snapshot.y+=4; assert(s.tick(60000)==ActivityResult::Running); }
+      assert(!s.bot.accepts && !s.bot.rewards); // Movement renews only the route watchdog.
+      assert(s.tick(180000)==ActivityResult::Failed); }
+    { Scene s; QuestSafety::blockedTarget=11; QuestSafety::blocker=12; QuestSafety::offerDetour=true;
+      s.start(); s.tick(); s.tick();
+      assert(!s.ai.attacks && s.run->ControlsMovement());
+      assert(NativeTravelMovement::lastTarget.x==50 && NativeTravelMovement::lastTarget.y==50);
+      s.run->Pause(s.ai); assert(!s.run->ControlsMovement()); assert(s.run->Resume(s.ai));
+      s.bot.snapshot.x=50; s.bot.snapshot.y=50; s.tick();
+      assert(s.bot.snapshot.counters.empty() && !s.bot.rewards);
+      QuestSafety::blockedTarget=QuestSafety::blocker=0;
+      s.enemy.x=50; s.enemy.y=50; s.tick();
+      assert(s.ai.attacks==1 && s.bot.victim==&s.enemy); }
+    // Slow fights are allowed when survivable; HP reserve remains independent.
+    { Scene s; s.enemy.health=2000; s.enemy.damage=1;
+      assert(!RequestCombatAssistance(s.bot,s.enemy));
+      auto slow=AssessRouteOpponent(s.bot,s.enemy);
+      assert(slow.seconds>45 && slow.allowed);
+      s.enemy.damage=1000;
+      auto dangerous=AssessRouteOpponent(s.bot,s.enemy);
+      assert(!dangerous.allowed && !strcmp(dangerous.reason,"insufficient-health-reserve")); }
+    // Exactly 10% maximum HP remaining is allowed, less is not.
+    { Scene s; s.enemy.health=1365; s.enemy.damage=20;
+      auto boundary=AssessRouteOpponent(s.bot,s.enemy,false);
+      assert(boundary.incomingDamage==900 && boundary.allowed);
+      s.enemy.health=1366;
+      auto below=AssessRouteOpponent(s.bot,s.enemy,false);
+      assert(!below.allowed && !strcmp(below.reason,"insufficient-health-reserve"));
+      s.enemy.health=1; s.bot.health=64;
+      assert(!AssessRouteOpponent(s.bot,s.enemy,false).allowed); }
     // Native offhand stats already carry the penalty. Use its own speed and
     // attack type, never turn a shield/unequippable item into a second weapon.
     { Scene s; auto main=AssessRouteOpponent(s.bot,s.enemy);
@@ -269,7 +346,7 @@ int main() {
       assert(AssessRouteOpponent(s.bot,s.enemy).offhandDps==0);
       s.bot.dual=true; s.bot.offPeriod=0;
       assert(AssessRouteOpponent(s.bot,s.enemy).offhandDps==0); }
-    { Scene s; s.enemy.health=1600; assert(!AssessRouteOpponent(s.bot,s.enemy).allowed);
+    { Scene s; s.enemy.health=3000; assert(!AssessRouteOpponent(s.bot,s.enemy).allowed);
       s.bot.dual=s.bot.usableOffhand=true; s.bot.offDamage=50;
       assert(AssessRouteOpponent(s.bot,s.enemy).allowed); // Physical underestimate, no class multiplier.
       s.enemy.dual=true; s.enemy.offDamage=100;
@@ -547,8 +624,8 @@ int main() {
       assert(s.tick()==ActivityResult::Running && NativeTravelMovement::moves==moves && s.ai.attacks==1);
       assert(s.bot.snapshot.counters[1]==1 && s.bot.accepts==0 && s.bot.rewards==0);
       s.bot.victim=nullptr; s.ai.state=0;
-      assert(s.run->Resume(s.ai)); assert(s.tick()==ActivityResult::Running && s.run->ControlsMovement());
-      assert(s.ai.attacks==1); // Original target is alive but retired; travel to the other spawn.
+      assert(s.run->Resume(s.ai)); assert(s.tick()==ActivityResult::Running);
+      assert(s.ai.attacks==2); // One death is not permanent retirement; mock safety allows retry after cooldown.
       s.bot.snapshot.counters[1]=2; s.bot.snapshot.progress=QuestProgress::Complete;
       s.bot.snapshot.x=100; assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1);
       assert(!s.run->SuspendForDeath(s.ai)); }

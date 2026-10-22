@@ -54,9 +54,11 @@ CombatAssessment AssessRouteOpponent(Player& bot, Creature& enemy, bool recoveri
     float const damage = incoming * (seconds + 3.0f) * uncertainty;
     result.seconds = seconds;
     result.incomingDamage = damage;
-    if (!std::isfinite(seconds) || !std::isfinite(damage) || seconds > 45)
-        result.reason = "long-fight";
-    else if (damage > bot.GetHealth() - bot.GetMaxHealth() * 0.40f)
+    // Duration is diagnostic, not an admission limit. A slow but survivable
+    // fight is valid; keep numerical validity and health reserve independent.
+    if (!std::isfinite(seconds) || !std::isfinite(damage))
+        result.reason = "invalid-estimate";
+    else if (damage > bot.GetHealth() - bot.GetMaxHealth() * 0.10f)
         result.reason = "insufficient-health-reserve";
     else
     {

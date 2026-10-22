@@ -28,6 +28,7 @@ mocks = r'''
 #include <memory>
 #include <optional>
 #include <limits>
+#include <string_view>
 using uint8=uint8_t; using uint32=uint32_t; using uint64=uint64_t;
 enum { EQUIPMENT_SLOT_START=0, EQUIPMENT_SLOT_HEAD=0, EQUIPMENT_SLOT_NECK=1,
        EQUIPMENT_SLOT_BODY=3, EQUIPMENT_SLOT_CHEST=4, EQUIPMENT_SLOT_LEGS=6,
@@ -97,6 +98,7 @@ struct Creature {
 };
 class Player {
 public:
+    void UpdateAllowedPositionZ(float,float,float&) const {}
     uint32 level=56,cls=7,spec=263,power=POWER_MANA,phase=1;
     float health=100,mana=100,x=0,y=0,z=0;
     bool sickness=false,sitting=false,combat=false,casting=false,mounted=false,interact=true;
@@ -152,7 +154,30 @@ template<class Search> void VisitAllObjects(Player* bot,Search& search,float) {
     for(auto const& [id,npc]:bot->map.creatures) if(search.check(npc)) search.output.push_back(npc);
 }
 }
+enum { PATHFIND_NORMAL=1, PATHFIND_INCOMPLETE=4 };
+namespace G3D { struct Vector3 { float x,y,z; Vector3(float a,float b,float c):x(a),y(b),z(c){} }; }
+struct PathGenerator {
+    static inline bool available=false;
+    static inline int type=PATHFIND_NORMAL,calls=0;
+    static inline std::vector<BotLife::SafetyPoint> points;
+    static inline bool straight=false;
+    static inline bool rejectContinuation=false;
+    PathGenerator(Player*,uint32 nodes) { assert(nodes==4096); }
+    void SetUseWaterShortcut(bool enabled) { assert(!enabled); }
+    bool CalculatePath(float x,float y,float z,bool a,bool b,bool c,G3D::Vector3 const* origin) {
+      assert(!a && !b && !c && origin); ++calls;
+      if(straight) points={{origin->x,origin->y,origin->z},{x,y,z}};
+      return available && !(rejectContinuation && x==100 && (origin->x!=0 || origin->y!=0)); }
+    bool HasNavigationData() const { return available; }
+    int GetPathType() const { return type; }
+    auto const& GetPath() const { return points; }
+};
 namespace BotLife {
+bool avoidDefeated=false;
+std::vector<DefeatArea> defeatAreas;
+std::vector<DefeatArea> GetDefeatAreas(Player const&) { return defeatAreas; }
+bool AvoidDefeatedOpponent(Player const&,Creature const&) { return avoidDefeated; }
+void LogAbilityForecast(Player&, Creature&, float) {}
 bool opponentAllowed=true;
 CombatAssessment AssessRouteOpponent(Player&, Creature&, bool) {
     return {opponentAllowed, opponentAllowed?"manageable":"insufficient-health-reserve"};
@@ -178,9 +203,106 @@ tests = r'''
 using namespace BotLife;
 struct Scene {
     Player bot; PlayerbotAI ai{&bot}; QuestSafety safety{bot}; QuestPreparation prep{ai,safety}; Creature vendor;
-    Scene() { opponentAllowed=true; clockMs=1; NativeTravelMovement::owns=false; NativeTravelMovement::valid=true; bot.map.creatures[1]=&vendor; }
+    Scene() { opponentAllowed=true; clockMs=1; NativeTravelMovement::owns=false; NativeTravelMovement::valid=true; bot.map.creatures[1]=&vendor;
+      defeatAreas.clear(); avoidDefeated=false; PathGenerator::rejectContinuation=false; PathGenerator::straight=false; PathGenerator::available=false; PathGenerator::type=PATHFIND_NORMAL; PathGenerator::calls=0; PathGenerator::points.clear(); }
 };
 int main() {
+    for(int mode=0;mode<4;++mode) {
+      Scene s; Creature mob; mob.guid=2; mob.x=50; mob.y=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; QuestSpawn goal{3,10,1,1,100,0,0};
+      PathGenerator::available=PathGenerator::straight=true;
+      assert(s.safety.CanApproach(goal)); // Safe preflight chord.
+      s.bot.spline.finalized=false; s.bot.spline.path={{0,0,0},{0,50,0},{100,50,0},{100,0,0}};
+      assert(!s.safety.RouteSafe()); // Native route took a different, unsafe corridor.
+      s.bot.spline.finalized=true;
+      assert(s.safety.CanApproach(goal)); // Must not erase the actual failure.
+      if(mode==1) clockMs+=30000; // Snapshot expires.
+      if(mode==2) goal.x=150; // Different destination must not inherit it.
+      if(mode==3) { mob.x=90; mob.y=0; clockMs+=500; } // Goal danger still takes priority.
+      assert(bool(s.safety.FindDetour(goal))==(mode==0));
+    }
+    { Scene s; defeatAreas.push_back({1,2,1,{50,0,0}});
+      assert(!s.safety.CanApproach({3,10,1,1,100,0,0}));
+      assert(!strcmp(s.safety.Reason(),"repeated-defeat-area-route"));
+      PathGenerator::available=PathGenerator::straight=true;
+      assert(s.safety.FindDetour({3,10,1,1,100,0,0})); }
+    { Scene s; defeatAreas.push_back({1,2,1,{0,0,0}});
+      s.bot.x=2; assert(s.safety.CanApproach({0,0,1,1,8,0,0})); // Escape inside the region.
+      s.safety.SetTarget(3);
+      assert(!s.safety.CanApproach({3,10,1,1,8,0,0})); // Not permission to attack there.
+      assert(s.safety.CanApproach({3,10,1,1,11,0,0})); }
+    { Scene s; defeatAreas.push_back({1,2,1,{50,0,0}}); s.bot.z=5;
+      assert(s.safety.CanApproach({3,10,1,1,100,0,5})); } // Separate floor.
+    { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; PathGenerator::available=PathGenerator::straight=true;
+      PathGenerator::rejectContinuation=true; QuestSpawn goal{3,10,1,1,100,0,0};
+      for(int stage=0;stage<4;++stage) { assert(!s.safety.FindDetour(goal)); clockMs+=5000; }
+      auto retreat=s.safety.FindDetour(goal);
+      assert(retreat && retreat->x<0 && !s.safety.DetourPending()); }
+    { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; QuestSpawn goal{3,10,1,1,100,0,0};
+      PathGenerator::available=PathGenerator::straight=true;
+      auto point=s.safety.FindDetour(goal);
+      assert(point && point->guid==0 && std::abs(point->y)>20);
+      assert(!s.safety.FindDetour(goal)); // Five-second planning throttle.
+      clockMs+=5000; PathGenerator::type=PATHFIND_INCOMPLETE;
+      assert(!s.safety.FindDetour(goal)); }
+    { Scene s; Creature mob; mob.guid=2; mob.x=40; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; s.safety.SetTarget(2); avoidDefeated=true;
+      assert(!s.safety.CanApproach({2,10,1,1,40,0,0}));
+      assert(!strcmp(s.safety.Reason(),"repeated-defeat"));
+      assert(!s.safety.FindDetour({2,10,1,1,40,0,0})); }
+    { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      Creature left=mob; left.guid=4; left.y=-44;
+      s.bot.map.creatures[2]=&mob; s.bot.map.creatures[4]=&left;
+      PathGenerator::available=PathGenerator::straight=true;
+      auto point=s.safety.FindDetour({3,10,1,1,100,0,0});
+      assert(point && point->y>0); // Unsafe left leg, safe right alternative.
+      Creature right=left; right.guid=5; right.y=44; s.bot.map.creatures[5]=&right;
+      clockMs+=5000;
+      assert(!s.safety.FindDetour({3,10,1,1,100,0,0})); }
+    { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      Creature left=mob; left.guid=4; left.y=-44;
+      Creature right=mob; right.guid=5; right.y=44;
+      s.bot.map.creatures[2]=&mob; s.bot.map.creatures[4]=&left; s.bot.map.creatures[5]=&right;
+      PathGenerator::available=PathGenerator::straight=true;
+      QuestSpawn goal{3,10,1,1,100,0,0};
+      assert(!s.safety.FindDetour(goal) && s.safety.DetourPending());
+      int calls=PathGenerator::calls;
+      assert(!s.safety.FindDetour(goal) && PathGenerator::calls==calls);
+      clockMs+=5000;
+      assert(!s.safety.FindDetour(goal) && s.safety.DetourPending());
+      clockMs+=5000;
+      auto wide=s.safety.FindDetour(goal);
+      assert(wide && std::abs(wide->y)>=80 && !s.safety.DetourPending()); }
+    { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; PathGenerator::available=PathGenerator::straight=true;
+      PathGenerator::type=PATHFIND_INCOMPLETE;
+      QuestSpawn goal{3,10,1,1,100,0,0};
+      for(int stage=0;stage<5;++stage) {
+        assert(!s.safety.FindDetour(goal)); assert(s.safety.DetourPending()==(stage<4)); clockMs+=5000; }
+      int calls=PathGenerator::calls;
+      assert(!s.safety.FindDetour(goal) && PathGenerator::calls==calls); }
+    { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; QuestSpawn goal{3,10,1,1,100,0,0};
+      PathGenerator::available=true;
+      PathGenerator::points={{0,0,0},{0,50,0},{100,50,0},{100,0,0}};
+      assert(s.safety.CanApproach(goal)); // Blocked chord, safe complete corridor.
+      assert(!s.safety.Blocker() && !strcmp(s.safety.Reason(),"none"));
+      PathGenerator::points={{0,0,0},{100,0,0}};
+      assert(!s.safety.CanApproach(goal)); // A valid navmesh route may still cross aggro.
+      assert(!s.safety.CanApproach(goal) && PathGenerator::calls==2); // Query budget.
+      clockMs+=500; PathGenerator::points={{0,0,0},{0,50,0},{100,50,0},{100,0,0}};
+      PathGenerator::type=PATHFIND_INCOMPLETE;
+      assert(!s.safety.CanApproach(goal));
+      PathGenerator::type=PATHFIND_NORMAL; PathGenerator::points.back()={90,0,0};
+      assert(!s.safety.CanApproach(goal)); // No unverified endpoint bridge.
+      clockMs+=500; PathGenerator::points.back()={100,0,0};
+      mob.y=50; clockMs+=500;
+      // Safe chord is allowed; actual spline through this patrol is still rejected.
+      assert(s.safety.CanApproach(goal));
+      s.bot.spline.finalized=false; s.bot.spline.path={{0,0,0},{0,50,0},{100,50,0},{100,0,0}};
+      assert(!s.safety.RouteSafe()); }
     { Scene s; s.bot.health=80; assert(s.prep.Update(1)==PreparationResult::Ready);
       s.prep.RequireRecovery(); assert(s.prep.Update(1)==PreparationResult::Waiting);
       s.bot.health=90; assert(s.prep.Update(1)==PreparationResult::Ready); }
@@ -272,7 +394,7 @@ int main() {
     { Scene s; s.safety.RememberDeath(); s.bot.spline.finalized=false;
       s.bot.spline.path={{0,0,0},{0,0,0},{60,0,0}};
       assert(s.safety.RouteSafe()); } // Duplicate start points don't prevent escaping death area.
-    { Scene s; s.safety.RememberDeath(); QuestSpawn near{2,10,1,1,10,0,0},far{3,10,1,1,60,0,0};
+    { Scene s; s.safety.RememberDeath(); s.safety.SetTarget(2); QuestSpawn near{2,10,1,1,5,0,0},far{3,10,1,1,60,0,0};
       assert(!s.safety.CanApproach(near) && s.safety.CanApproach(far)); clockMs+=300000;
       assert(s.safety.CanApproach(near)); }
     { Scene s; s.safety.RememberDeath(); s.bot.x=10;
@@ -297,7 +419,7 @@ int main() {
 '''
 
 production = "\n".join(body(name) for name in (
-    "BotLifeReadiness.cpp", "BotLifeSafety.cpp", "BotLifePreparation.h", "BotLifePreparation.cpp"))
+    "BotLifeReadiness.cpp", "BotLifeSafety.cpp", "BotLifeDetour.cpp", "BotLifePreparation.h", "BotLifePreparation.cpp"))
 for forbidden in ("TeleportTo(", "SetHealth(", "SetPower(", "Randomize(", "RewardQuest(", "CharacterDatabase"):
     assert forbidden not in production, forbidden
 

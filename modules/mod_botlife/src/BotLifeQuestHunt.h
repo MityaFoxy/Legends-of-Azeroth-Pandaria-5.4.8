@@ -22,6 +22,7 @@ public:
     bool Engage(QuestSpawn const& target);
     bool IsAlive(QuestSpawn const& target) const;
     bool IsFighting() const;
+    bool CancelUnstartedAttack(QuestSpawn const& target);
 private:
     mutable QuestSafety _safety;
 };
