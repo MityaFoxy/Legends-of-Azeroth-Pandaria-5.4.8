@@ -1032,10 +1032,10 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
         return;
     }
 
-    if (entered != player->IsInAreaTrigger(atEntry))
+    if (player->GetMapId() != atEntry->ContinentID || (entered && !player->IsInAreaTrigger(atEntry)))
     {
         TC_LOG_DEBUG("network", "HandleAreaTriggerOpcode: Player '{}' (GUID: {}) too far (trigger map: {} player map: {}), ignore Area Trigger ID: {}",
-                     player->GetName().c_str(), atEntry->ContinentID, player->GetMapId(), player->GetGUID().GetCounter(), areaTriggerId);
+                     player->GetName().c_str(), player->GetGUID().GetCounter(), atEntry->ContinentID, player->GetMapId(), areaTriggerId);
         return;
     }
 
@@ -1120,6 +1120,9 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
     if (OutdoorPvP* pvp = player->GetOutdoorPvP())
         if (pvp->HandleAreaTrigger(_player, areaTriggerId, entered))
             return;
+
+    if (!entered)
+        return;
 
     AreaTriggerStruct const* at = sObjectMgr->GetAreaTrigger(areaTriggerId);
     if (!at)

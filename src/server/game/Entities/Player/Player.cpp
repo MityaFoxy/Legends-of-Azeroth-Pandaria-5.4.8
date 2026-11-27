@@ -2738,7 +2738,7 @@ bool Player::IsInAreaTrigger(const AreaTriggerEntry *areaTrigger) const
     switch (areaTrigger->ShapeType)
     {
         case 0: // Sphere
-            if (!IsInDist(&areaTriggerPos, areaTrigger->Radius))
+            if (GetDistance(areaTriggerPos.GetPositionX(), areaTriggerPos.GetPositionY(), areaTriggerPos.GetPositionZ()) > areaTrigger->Radius)
                 return false;
             break;
         case 1: // Box
