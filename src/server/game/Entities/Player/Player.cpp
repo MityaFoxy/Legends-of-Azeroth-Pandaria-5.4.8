@@ -20216,6 +20216,9 @@ void Player::_LoadQuestObjectiveStatus(PreparedQueryResult result)
                     if (objective.ID == objectiveId)
                     {
                         SetQuestSlotCounter(i, objective.StorageIndex, amount);
+                        if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER && amount &&
+                            objective.StorageIndex >= 0 && objective.StorageIndex < QUEST_OBJECTIVES_COUNT)
+                            SetQuestSlotState(i, uint32(256) << objective.StorageIndex);
                         break;
                     }
                 }
