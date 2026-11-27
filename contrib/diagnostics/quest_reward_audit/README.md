@@ -1,0 +1,26 @@
+# Quest reward hook audit
+
+Base stabilization `6b0fea7783c4010e8c13e5d65c0afc95f6ebebc2`; BotLife inspected at `97a2d6157204854a27f89722a90854388283ec23`. This is an audit and test plan, not an implementation of missing hooks or a claim that reward parity is complete.
+
+## Current dispatch and ordering
+
+`WorldSession::HandleQuestgiverChooseRewardOpcode` (`QuestHandler.cpp`) validates the questgiver, status and the reward-choice overload of `CanRewardQuest` before `Player::RewardQuest`. BotLife `BotLifeQuestTurnIn.cpp::TryTurnInQuest` additionally checks native non-choice eligibility, object availability, distance/visibility and quest status; it calls the same `RewardQuest` and does not dereference the questgiver after the call. Other direct callers and auto-reward paths require their own eligibility analysis; `RewardQuest` itself is not a documented universal duplicate-packet guard.
+
+Within `RewardQuest` reward and persistence occur before the questgiver block. That block performs next-quest/menu work, invokes exactly one creature or gameobject **AI** `OnQuestReward`, then calls `ScriptMgr::OnQuestStatusChange` and `OnPlayerQuestRewarded`. This describes source ordering, not verified behavior when callbacks alter player or world lifetime. `rg 'sScriptMgr->OnQuestReward\(' src/server modules` found no invocations of the older `ScriptMgr` creature/gameobject overloads on this base. Their existence and overrides are not proof they currently fire.
+
+The old overloads (`ScriptMgr.cpp`, `CreatureScript` and `GameObjectScript`) call Eluna first. In `HookMgr.cpp`, `OnQuestReward` returns `false` when no binding exists and `true` after invoking a binding with zero returned values; the caller then suppresses the C++ script callback. This boolean describes dispatch handling, not a demonstrated reward veto. The Creature overload clears menus; the GameObject Eluna branch does not. The older C++ callback's boolean semantics still need historical call-site investigation before any restoration.
+
+## Concrete competing callbacks
+
+* `zone_the_veiled_stair.cpp:2171` changes player phase and calls `go->Delete()`; a subsequent raw questgiver dereference must not be assumed safe.
+* `zone_teldrassil.cpp:64` checks `QUEST_STATUS_REWARDED` then despawns its creature, showing at least that callback expects post-reward state.
+* `zone_silithus.cpp:120` summons Thunderaan; `zone_undercity.cpp:79` starts a song and summons NPCs; `blackrock_depths.cpp:1208` drives an instance scene; duplicate dispatch would duplicate side effects.
+* `zone_durotar.cpp:675` changes credit for another quest; `zone_gilneas.cpp:1151` may resummon the hunter's pet. These are not replaceable by an AI-notification-only assumption.
+* `icecrown_citadel.cpp:3540` includes a direct call to its own script method, distinct from the absent `sScriptMgr` dispatch. Blind global activation may duplicate this special case.
+* Current AI overrides also exist, for example `zone_valley_of_the_four_winds.cpp:1013`; adding a second AI invocation would change already active behavior.
+
+Line numbers refer to the base above. Exact DB script bindings, Eluna scripts, reentrancy, GUID re-resolution across map changes, and persistence after any callback must be checked on the test world.
+
+## Required next test
+
+Use a disposable server and instrument actual human and BotLife flows, including a creature and GO, once-only event counters, scripted despawn/deletion, retry and failed `CanRewardQuest`/full bags. Test Eluna on/off and both Lua binding present/absent to expose its C++ suppression rule. Capture money/items/quest status before and after and verify the scene once; include quest 14262. Decide callback order and safe GUID re-resolution based on observed old contract before wiring any shared dispatch. Keep normal native eligibility and BotLife's pointer-lifetime discipline. The source-level `quest_reward_dispatch_regression.py` does not exercise any of these scenarios.
