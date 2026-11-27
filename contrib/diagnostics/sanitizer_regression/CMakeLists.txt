@@ -28,6 +28,8 @@ add_test(NAME g3d_allocator_regression COMMAND g3d_allocator_regression)
 add_test(NAME sanitizer_regression COMMAND sanitizer_regression)
 set_tests_properties(sanitizer_regression PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME eluna_mail_menu_regression COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/eluna_mail_menu_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
 add_test(NAME quest_reward_eligibility_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/quest_reward_eligibility_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
 set_tests_properties(quest_reward_eligibility_regression PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1:detect_leaks=1")
