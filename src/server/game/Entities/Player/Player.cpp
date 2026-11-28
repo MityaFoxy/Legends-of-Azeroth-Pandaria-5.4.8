@@ -16190,8 +16190,20 @@ bool Player::CanCompleteRepeatableQuest(Quest const* quest)
     return true;
 }
 
+static bool HasValidQuestRewardCurrencies(Quest const* quest)
+{
+    for (uint32 currencyId : quest->RewardCurrencyId)
+        if (currencyId && !sCurrencyTypesStore.LookupEntry(currencyId))
+            return false;
+
+    return true;
+}
+
 bool Player::CanRewardQuest(Quest const* quest, bool msg)
 {
+    if (!HasValidQuestRewardCurrencies(quest))
+        return false;
+
     // not auto complete quest and not completed quest (only cheating case, then ignore without message)
     if (!quest->IsDFQuest() && !quest->IsTurnIn() && !(quest->GetFlags() & QUEST_FLAGS_AUTO_COMPLETE) && GetQuestStatus(quest->GetQuestId()) != QUEST_STATUS_COMPLETE)
         return false;
@@ -16598,6 +16610,10 @@ bool Player::CanSelectQuestPackageItem(QuestPackageItemEntry const* questPackage
 
 void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, bool announce)
 {
+    // Some callers bypass CanRewardQuest; validate before any reward mutations.
+    if (!HasValidQuestRewardCurrencies(quest))
+        return;
+
     //this THING should be here to protect code from quest, which cast on player far teleport as a reward
     //should work fine, cause far teleport will be executed in Player::Update()
     SetCanDelayTeleport(true);
