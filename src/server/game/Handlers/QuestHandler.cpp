@@ -230,17 +230,13 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
             switch (object->GetTypeId())
             {
                 case TYPEID_UNIT:
-                    // Run both the script-class hook and the creature AI hook. Some older
-                    // escort and starting-zone scripts only implement the ScriptMgr hook.
-                    sScriptMgr->OnQuestAccept(_player, object->ToCreature(), quest);
+                    // AddQuest already ran the script-class hook.
                     object->ToCreature()->AI()->OnQuestAccept(_player, quest);
                     break;
                 case TYPEID_ITEM:
                 case TYPEID_CONTAINER:
                 {
                     Item* item = (Item*)object;
-                    sScriptMgr->OnQuestAccept(_player, item, quest);
-
                     // destroy not required for quest finish quest starting item
                     bool destroyItem = true;
                     if (item->GetTemplate()->MaxCount > 0)
@@ -280,7 +276,6 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
                     break;
                 }
                 case TYPEID_GAMEOBJECT:
-                    sScriptMgr->OnQuestAccept(_player, object->ToGameObject(), quest);
                     object->ToGameObject()->AI()->OnQuestAccept(_player, quest);
                     break;
                 default:

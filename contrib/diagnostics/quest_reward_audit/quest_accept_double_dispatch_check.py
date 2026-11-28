@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Known-failing source guard: quest accept ScriptMgr hook should dispatch once.
-
-Run with repository root argument. Exit 1 currently documents duplicate call sites;
-this is not registered as a passing CTest until the behavior is fixed and tested.
-"""
+"""Guard the shared and packet quest-accept paths against duplicate dispatch."""
 from pathlib import Path
 import sys
 
@@ -21,4 +17,8 @@ client_path = 'sScriptMgr->OnQuestAccept(_player,' in packet
 if core and (bot_path or client_path):
     print(f'FAIL: ScriptMgr quest-accept dispatch appears both in AddQuest and in callers (wrapper={bot_path}, packet={client_path})', file=sys.stderr)
     raise SystemExit(1)
+assert core, 'AddQuest must retain the shared ScriptMgr dispatch'
+for body in (wrapper, packet):
+    assert '->AI()->OnQuestAccept(' in body, 'native AI acceptance must remain'
+assert '_player->DestroyItem(' in packet, 'quest-start item handling must remain'
 print('PASS: no duplicated ScriptMgr quest-accept sites detected')
