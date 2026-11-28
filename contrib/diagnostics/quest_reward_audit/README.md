@@ -18,7 +18,7 @@ The old overloads (`ScriptMgr.cpp`, `CreatureScript` and `GameObjectScript`) cal
 * `zone_teldrassil.cpp:64` checks `QUEST_STATUS_REWARDED` then despawns its creature, showing at least that callback expects post-reward state.
 * `zone_silithus.cpp:120` summons Thunderaan; `zone_undercity.cpp:79` starts a song and summons NPCs; `blackrock_depths.cpp:1208` drives an instance scene; duplicate dispatch would duplicate side effects.
 * `zone_durotar.cpp:675` changes credit for another quest; `zone_gilneas.cpp:1151` may resummon the hunter's pet. These are not replaceable by an AI-notification-only assumption.
-* `icecrown_citadel.cpp:3540` includes a direct call to its own script method, distinct from the absent `sScriptMgr` dispatch. Blind global activation may duplicate this special case.
+* `icecrown_citadel.cpp:3540` includes a direct call to its own script method, distinct from the absent `sScriptMgr` dispatch. In the disposable world quest 24545 has `RewardSpell=70366`; the local `SpellEffect.dbc` associates that spell with effect 3 (dummy) and target 38 (`TARGET_UNIT_NEARBY_ENTRY`). `npc_icc_unsealed_chest_questgiver`, bound to creature 37120 in that world, invokes its own reward callback for dummy spell 70366. This is a concrete potential duplicate if a global legacy dispatch is added; successful target resolution and the in-game sequence have not been demonstrated. The queried world has no creature questender row for 24545, so these data alone do not establish an executable double scene.
 * Current AI overrides also exist, for example `zone_valley_of_the_four_winds.cpp:1013`; adding a second AI invocation would change already active behavior.
 
 Line numbers refer to the base above. Exact DB script bindings, Eluna scripts, reentrancy, GUID re-resolution across map changes, and persistence after any callback must be checked on the test world.
@@ -26,6 +26,10 @@ Line numbers refer to the base above. Exact DB script bindings, Eluna scripts, r
 ## Required next test
 
 Use a disposable server and instrument actual human and BotLife flows, including a creature and GO, once-only event counters, scripted despawn/deletion, retry and failed `CanRewardQuest`/full bags. Test Eluna on/off and both Lua binding present/absent to expose its C++ suppression rule. Capture money/items/quest status before and after and verify the scene once; include quest 14262. Decide callback order and safe GUID re-resolution based on observed old contract before wiring any shared dispatch. Keep normal native eligibility and BotLife's pointer-lifetime discipline. The source-level `quest_reward_dispatch_regression.py` does not exercise any of these scenarios.
+
+### Client eligibility guard
+
+The client choose-reward handler checked questgiver and status, then called only the reward-choice/inventory overload of `CanRewardQuest`; that overload does not check `GetQuestRewardStatus`, required objective resources or period limits. `IsTurnIn()` permits the handler's status condition to pass without `QUEST_STATUS_COMPLETE`, including a non-repeatable quest already marked rewarded. The handler now checks the general overload as well as the inventory overload before mutation, matching BotLife's existing two checks. The ASan/UBSan extraction test fails on the old branch when general eligibility is false and passes for refusal, full inventory and success after the change. It uses mocked eligibility outcomes and does not replace real client packet, repeatable/daily reset, quest resources, full-bag or replay tests.
 
 ## Additional finding: acceptance hooks dispatched twice on the audited base
 

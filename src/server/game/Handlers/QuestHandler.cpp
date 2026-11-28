@@ -372,7 +372,7 @@ void WorldSession::HandleQuestgiverChooseRewardOpcode(WorldPackets::Quest::Quest
         return;
     }
 
-    if (_player->CanRewardQuest(quest, packet.Reward, true))
+    if (_player->CanRewardQuest(quest, true) && _player->CanRewardQuest(quest, packet.Reward, true))
     {
         _player->RewardQuest(quest, packet.Reward, object);
     }

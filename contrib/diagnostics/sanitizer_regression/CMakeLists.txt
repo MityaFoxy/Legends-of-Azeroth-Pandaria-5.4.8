@@ -49,6 +49,9 @@ add_test(NAME condition_loader_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/condition_loader_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
 add_test(NAME quest_reward_dispatch_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/quest_reward_dispatch_regression.py ${LOA_SOURCE_DIR})
+add_test(NAME quest_reward_eligibility_regression COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/quest_reward_eligibility_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
+set_tests_properties(quest_reward_eligibility_regression PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1:detect_leaks=1")
 add_test(NAME quest_accept_dispatch_regression COMMAND ${Python3_EXECUTABLE}
   ${LOA_SOURCE_DIR}/contrib/diagnostics/quest_reward_audit/quest_accept_double_dispatch_check.py ${LOA_SOURCE_DIR})
 add_test(NAME player_level_cap_regression COMMAND ${Python3_EXECUTABLE}
