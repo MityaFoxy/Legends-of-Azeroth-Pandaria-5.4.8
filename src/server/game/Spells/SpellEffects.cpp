@@ -5736,7 +5736,8 @@ void Spell::EffectResurrectPet(SpellEffIndex /*effIndex*/)
 
     Pet* pet = player->GetPet();
     if (!pet && player->GetClass() == CLASS_HUNTER &&
-        !player->IsBeingTeleported() && player->IsInWorld() && !player->GetPetGUID())
+        !player->IsBeingTeleported() && player->IsInWorld() && !player->GetPetGUID() &&
+        !player->IsPetNeedBeTemporaryUnsummoned())
     {
         uint32 const petId = player->GetCurrentPetId();
         if (!petId)

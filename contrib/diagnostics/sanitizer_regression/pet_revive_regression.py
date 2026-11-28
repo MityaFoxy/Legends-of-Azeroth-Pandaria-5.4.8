@@ -19,13 +19,14 @@ DB CharacterDatabase;
 struct Guid { unsigned GetCounter() {return 7;} };
 struct Player; struct Pet;
 struct Map { void CreatureRelocation(Pet*,float,float,float,float) {} };
-struct Player { Pet* pet=nullptr; bool vehicle=false,teleport=false,world=true, guid=false; unsigned cls=CLASS_HUNTER,id=42,temp=42; Map map;
+struct Player { Pet* pet=nullptr; bool vehicle=false,teleport=false,world=true, guid=false, mounted=false, alive=true; unsigned cls=CLASS_HUNTER,id=42,temp=42; Map map;
  Player* ToPlayer(){return this;} Pet* GetPet(){return pet;} int GetClass(){return cls;} bool GetVehicle(){return vehicle;} bool IsBeingTeleported(){return teleport;}
  bool IsInWorld(){return world;} bool GetPetGUID(){return guid;} unsigned GetCurrentPetId(){return id;} Guid GetGUID(){return {};}
+ bool IsPetNeedBeTemporaryUnsummoned(){return !world || !alive || mounted;}
  unsigned GetTemporaryUnsummonedPetNumber(){return temp;} void SetTemporaryUnsummonedPetNumber(unsigned n){temp=n;}
  void GetPosition(float&x,float&y,float&z){x=y=z=0;} Map* GetMap(){return &map;} float GetOrientation(){return 0;}
 };
-struct Pet { Player* owner; bool alive=false; unsigned hp=0; explicit Pet(Player*p):owner(p){} bool LoadPetFromDB(int,unsigned){owner->pet=this;owner->guid=true;return true;}
+struct Pet { Player* owner; bool alive=false; unsigned hp=0; explicit Pet(Player*p):owner(p){} bool LoadPetFromDB(int,unsigned id){if(owner->IsPetNeedBeTemporaryUnsummoned()){owner->temp=id;return false;} owner->pet=this;owner->guid=true;return true;}
  bool IsAlive(){return alive;} void SetUInt32Value(int,int){} void RemoveFlag(int,int){} void setDeathState(int){alive=true;} void ClearUnitState(unsigned){}
  unsigned CountPctFromMaxHealth(int n){return n;} void SetHealth(unsigned n){hp=n;} void SavePetToDB(){}
 };
@@ -38,6 +39,11 @@ int main(){
   if(scenario==0){assert(p.pet&&p.pet->alive&&p.pet->hp==50&&p.temp==0);delete p.pet;} else assert(!p.pet&&p.temp==42);
  }
  Player p; Pet loaded(&p); p.pet=&loaded; Spell s{&p}; s.EffectResurrectPet(0); assert(loaded.alive&&loaded.hp==50);
+ CharacterDatabase.exists=true; query.fields[10].value=0; query.fields[15].value=HUNTER_PET;
+ Player mounted; mounted.mounted=true; mounted.temp=77; Spell mountedSpell{&mounted};
+ mountedSpell.EffectResurrectPet(0); assert(!mounted.pet && mounted.temp==77);
+ Player dead; dead.alive=false; dead.temp=77; Spell deadSpell{&dead};
+ deadSpell.EffectResurrectPet(0); assert(!dead.pet && dead.temp==77);
 }
 '''.replace('BODY',body)
 with tempfile.TemporaryDirectory(prefix='pet-revive-') as directory:
