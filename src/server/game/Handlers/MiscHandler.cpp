@@ -1077,9 +1077,12 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
                     {
                         if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER)
                         {
-                            player->m_questObjectiveStatus[objective.ID] += 1;
-                            player->MarkQuestObjectiveToSave(questId, objective.ID);
-                            player->SendQuestUpdateAddCreditSimple(quest, &objective);
+                            if (!player->GetQuestObjectiveCounter(objective.ID))
+                            {
+                                player->m_questObjectiveStatus[objective.ID] = 1;
+                                player->MarkQuestObjectiveToSave(questId, objective.ID);
+                                player->SendQuestUpdateAddCreditSimple(quest, &objective);
+                            }
                             break;
                         }
                     }
