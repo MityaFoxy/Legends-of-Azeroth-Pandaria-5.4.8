@@ -44,3 +44,25 @@ The fix retains the first `ScriptMgr::OnQuestAccept` in `AddQuest`, removes the 
 Live regression on a fresh isolated clone: the same bot 1082 accepted quest 25588 from NPC 40591 in one attempt, saved quest status 3, and emitted exactly one Eluna acceptance marker (two on the unfixed build). The server exited normally. This result covers that creature/BotLife/Eluna path only; it does not establish client, item, gameobject, or lifetime safety.
 
 Concrete bound test-world example: `creature_template` entry 35378 has ScriptName `npc_lorna_crowley_basement`, and `creature_queststarter` links it to quest 14204 (`QUEST_FROM_THE_SHADOWS`). Its `zone_gilneas.cpp:1138` legacy accept callback casts a mastiff summon and starts dialogue (and may temporarily unsummon a hunter pet). Two dispatches can therefore cause visible duplicate side effects, although this particular script has not been observed live. Test separately in the correct starting-zone phase with a disposable character; do not force quest state or skip the native start sequence.
+
+## Historical contract recovered from the pre-refactor tree
+
+The local parent of commit `549f47c1` establishes the old *client packet* order. In that revision `Player::RewardQuest` performed reward mutation and then `OnQuestStatusChange` / `OnPlayerQuestRewarded`. After it returned, `HandleQuestgiverChooseRewardOpcode` called `ScriptMgr::OnQuestReward` for the creature or gameobject. Only when that call returned false did the handler offer/auto-accept the next quest and call the questgiver AI. In this context `true` meant **the script handled the post-reward interaction**: it suppressed the default next-quest and AI path, not the already-applied reward. A creatureless self turn-in followed the default branch. These are historical client-path semantics; they are not evidence that direct BotLife/other `RewardQuest` callers formerly received the same callbacks.
+
+The local commit `549f47c1` moved the next-quest and AI work inside `Player::RewardQuest`, before the status-change and player-rewarded hooks, while removing the old ScriptMgr call. Thus restoring the legacy call is not merely adding a missing notification: calling it before AI but after status hooks changes the present order; calling it after AI cannot preserve its old handled/suppression behavior. In both cases, callbacks may move the player or remove the questgiver. `go_wrathion_jewel_chest` (`zone_the_veiled_stair.cpp`) deletes its GO and returns true, a concrete example where honoring that return avoids a further default AI call on a removed object. `npc_lady_sylvanas_windrunner` (`zone_undercity.cpp`) also returns true and starts a scene for its quest. The Eluna hook's true result indicates a binding was found; it suppresses the C++ legacy callback inside ScriptMgr and historically also suppressed the client's default AI/next-quest path.
+
+To reproduce source evidence without relying on this summary:
+
+```
+git show '549f47c1^:src/server/game/Handlers/QuestHandler.cpp'  # choose-reward handler
+git show '549f47c1^:src/server/game/Entities/Player/Player.cpp' # RewardQuest
+git show 549f47c1 -- src/server/game/Handlers/QuestHandler.cpp src/server/game/Entities/Player/Player.cpp
+```
+
+A safe shared adapter still needs a tested policy for the existing status/AI order, lifetime and invalidation between callbacks, reentrancy, and the Eluna-versus-C++ dispatch rule. The change remains behind the plan's stop gate. Do not infer live behavior from the historical source or enable a second dispatcher on that basis alone.
+
+## Invalid currency before reward mutation
+
+`ObjectMgr::LoadQuests` logs an unknown reward-currency ID but leaves the ID in the template, setting only its amount to zero. Before commit `dfc5eb09`, `CanRewardQuest` accepted this template, and `RewardQuest` encountered the missing DBC entry only after objective consumption, item rewards and possibly earlier currency awards. Its early return also occurred after delayed teleport was enabled. Direct script callers can bypass normal eligibility. The new shared preflight rejects an unknown nonzero ID in both methods, before mutation or delayed-teleport state; valid currency and no-currency rewards stay on the original path. `quest_reward_currency_regression.py` exercises the actual preflight and real currency loop in a mocked reward context: eligibility and direct-call tests each fail on the prior source and pass after the fix, including valid/high-precision and empty currency arrays. The surrounding mutations are representative mocks, not a real server transaction test.
+
+The disposable world `loa_plan_test_runtime_world_20261131` contained 1161 quest templates with at least one nonzero reward currency; comparison against IDs from local `CurrencyTypes.dbc` found zero invalid templates. That result is limited to this clone and DBC. `Player.cpp` compiled with validation Debug flags and PCH; this is a compilation check, not a full PR-02 server rebuild or an in-game malformed-currency test.
