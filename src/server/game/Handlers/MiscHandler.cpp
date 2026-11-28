@@ -1116,13 +1116,17 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
         return;
     }
 
-    if (Battleground* bg = player->GetBattleground())
-        if (bg->GetStatus() == STATUS_IN_PROGRESS)
-            bg->HandleAreaTrigger(player, areaTriggerId, entered);
+    // PvP trigger handlers in this core perform entry actions and do not validate exits.
+    if (entered)
+    {
+        if (Battleground* bg = player->GetBattleground())
+            if (bg->GetStatus() == STATUS_IN_PROGRESS)
+                bg->HandleAreaTrigger(player, areaTriggerId, entered);
 
-    if (OutdoorPvP* pvp = player->GetOutdoorPvP())
-        if (pvp->HandleAreaTrigger(_player, areaTriggerId, entered))
-            return;
+        if (OutdoorPvP* pvp = player->GetOutdoorPvP())
+            if (pvp->HandleAreaTrigger(_player, areaTriggerId, entered))
+                return;
+    }
 
     if (!entered)
         return;
