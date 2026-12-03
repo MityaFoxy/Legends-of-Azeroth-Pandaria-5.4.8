@@ -249,11 +249,14 @@ char const* TryLootQuestItem(Player& bot, Creature&, QuestPlanData const& data) 
 GameObject questObject;
 bool objectBusy=false;
 uint32 objectChecks=0;
-GameObject* FindQuestObject(Player&, QuestSpawn const& target) {
-    return target.guid==12 ? &questObject : nullptr;
+GameObject* FindQuestObject(Player& bot, QuestSpawn const& target) {
+    if (target.guid==12) return &questObject;
+    auto* go=bot.map.GetGameObjectBySpawnId(target.guid);
+    return go && go->world && go->spawned && go->map==&bot.map && go->entry==target.entry &&
+           (go->phase & bot.GetPhaseMask()) ? go : nullptr;
 }
 char const* QuestObjectApproachRejection(Player& bot, GameObject const* object) {
-    if (!object) return "object-unavailable";
+    if (!object || !bot.visible) return "object-unavailable";
     if (!object->near) return "object-out-of-range";
     return bot.los ? nullptr : "object-line-of-sight-blocked";
 }
@@ -568,6 +571,23 @@ int main() {
     { Scene s; clockMs=UINT32_MAX-20000; s.enemy.x=100; NativeTravelMovement::unsafe=true; s.start(); s.tick();
       NativeTravelMovement::unsafe=false; s.enemy.x=10;
       s.tick(44999); assert(!s.ai.attacks); s.tick(1); assert(s.ai.attacks==1); }
+    // An accessible quest stone does not require walking to its model origin.
+    for (int mode=0;mode<5;++mode) {
+      Scene s; s.data.enders.front().isGameObject=true;
+      s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=97.2f;
+      QuestSafety::blockedTarget=10;
+      if (mode==1) s.bot.snapshot.x=90;
+      if (mode==2) s.bot.los=false;
+      if (mode==3) s.bot.combat=true;
+      if (mode==4) s.bot.visible=false;
+      s.start(); auto result=s.tick();
+      if (mode==0) {
+        assert(result==ActivityResult::Completed && s.bot.rewards==1);
+        assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1);
+      }
+      else assert(s.bot.rewards==0);
+      assert(!s.ai.attacks && !NativeTravelMovement::moves);
+    }
     // TurnIn safety waits are bounded, throttle checks and preserve COMPLETE.
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.enemy.x=70;
       QuestSafety::blockedTarget=10; QuestSafety::blocker=11; s.start(); s.tick(); s.tick();

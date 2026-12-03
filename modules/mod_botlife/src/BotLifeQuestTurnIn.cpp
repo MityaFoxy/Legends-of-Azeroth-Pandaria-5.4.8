@@ -1,5 +1,6 @@
 #include "BotLifeQuestTurnIn.h"
 #include "BotLifeQuestData.h"
+#include "BotLifeQuestObject.h"
 
 #include "Creature.h"
 #include "GameObject.h"
@@ -32,6 +33,15 @@ char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
     return nullptr;
 }
 
+GameObject* FindReachableQuestEnder(Player& bot, uint32_t questId, QuestSpawn const& ender)
+{
+    GameObject* go = FindQuestObject(bot, ender);
+    if (!go || !go->hasInvolvedQuest(questId) || !bot.CanInteractWithQuestGiver(go) ||
+        QuestObjectApproachRejection(bot, go))
+        return nullptr;
+    return go;
+}
+
 bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& ender, char const*& reason)
 {
     reason = QuestExecutionRejection(bot, data);
@@ -59,11 +69,9 @@ bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& en
     reason = "ender-missing-or-unavailable";
     if (ender.isGameObject)
     {
-        GameObject* go = bot.GetMap()->GetGameObjectBySpawnId(ender.guid);
-        if (!go || !go->IsInWorld() || !go->isSpawned() || go->GetEntry() != ender.entry ||
-            go->GetMap() != bot.GetMap() || !(go->GetPhaseMask() & bot.GetPhaseMask()) || !bot.CanSeeOrDetect(go))
+        questGiver = FindReachableQuestEnder(bot, data.questId, ender);
+        if (!questGiver)
             return false;
-        questGiver = go;
     }
     else
     {
@@ -71,12 +79,11 @@ bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& en
         if (!npc || !npc->IsInWorld() || !npc->IsAlive() || npc->IsInCombat() || npc->GetEntry() != ender.entry ||
             npc->GetMap() != bot.GetMap() || !(npc->GetPhaseMask() & bot.GetPhaseMask()) || !bot.CanSeeOrDetect(npc))
             return false;
+        reason = "ender-interaction-denied";
+        if (!npc->hasInvolvedQuest(data.questId) || !bot.CanInteractWithQuestGiver(npc) || !bot.IsWithinLOSInMap(npc))
+            return false;
         questGiver = npc;
     }
-    reason = "ender-interaction-denied";
-    if (!questGiver->hasInvolvedQuest(data.questId) || !bot.CanInteractWithQuestGiver(questGiver) ||
-        !bot.IsWithinLOSInMap(questGiver))
-        return false;
     Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
     reason = "native-reward-denied";
     // The reward-ID overload checks inventory only in this core. Both checks are required.
