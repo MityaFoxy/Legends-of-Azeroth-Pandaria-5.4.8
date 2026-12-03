@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(sys.argv.pop(1)) / "contrib/diagnostics"))
 from botlife_schedule_observer import ScheduleObserver
+from botlife_quest_candidates import shortlist
 from botlife_schedule_smoke import parse_quest_ids, profile_settings, verify_candidate_roster
 
 
@@ -273,6 +274,14 @@ class EvidenceTests(unittest.TestCase):
 
 
 class AllowlistTests(unittest.TestCase):
+    def test_explicit_bot_can_be_outside_the_global_shortlist(self):
+        closer = [(distance, str(distance + 1000)) for distance in range(100)]
+        farther = (1012, "87")
+        rows = [farther, *closer]
+        self.assertEqual(shortlist(rows, set()), closer)
+        self.assertEqual(shortlist(rows, {87, 1000}), [closer[0], farther])
+        self.assertEqual(shortlist(rows, {80}), [])
+
     def test_shared_allowlist_is_normalized(self):
         self.assertEqual(parse_quest_ids("8320,216,216"), [216, 8320])
 

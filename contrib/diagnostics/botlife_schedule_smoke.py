@@ -17,7 +17,7 @@ import time
 from botlife_quest_group_smoke import stop_server
 from botlife_sanitizer_soak import ConsoleEvents, write_json
 from botlife_schedule_observer import ScheduleObserver
-from sanitizer_soak import SanitizerMonitor, memory, optional_overlay, setting, stamp
+from sanitizer_soak import SanitizerMonitor, memory, optional_overlay, rss, setting, stamp
 
 
 def utc_now():
@@ -154,8 +154,11 @@ def main():
             raise RuntimeError("Missing configured test characters")
         candidates = None
         if args.profile == "quest-life":
-            result = subprocess.run([sys.executable, str(source / "contrib/diagnostics/botlife_quest_candidates.py"),
-                                     "--config", str(args.config_dir / "worldserver.conf")],
+            candidate_args = [sys.executable, str(source / "contrib/diagnostics/botlife_quest_candidates.py"),
+                              "--config", str(args.config_dir / "worldserver.conf")]
+            for guid in guids:
+                candidate_args.extend(["--guid", str(guid)])
+            result = subprocess.run(candidate_args,
                                     capture_output=True, text=True, timeout=90)
             if result.returncode:
                 raise RuntimeError("Full read-only candidate prefilter failed (credentials omitted)")
@@ -215,8 +218,12 @@ def main():
             now = time.monotonic()
             if stop or child.poll() is not None:
                 raise RuntimeError("Stop requested or early server exit")
-            if memory()["MemAvailable"] < 2 * 1024**3 or shutil.disk_usage(args.run).free < 10 * 1024**3:
-                raise RuntimeError("Resource guard: RAM <2 GiB or disk <10 GiB")
+            available = memory()["MemAvailable"]
+            disk_free = shutil.disk_usage(args.run).free
+            if available < 2 * 1024**3 or disk_free < 10 * 1024**3:
+                event("resource_guard", available_bytes=available, disk_free_bytes=disk_free, rss_bytes=rss(child.pid))
+                raise RuntimeError(f"Resource guard: RAM {available // 1024**2} MiB (minimum 2048), "
+                                   f"disk {disk_free // 1024**2} MiB (minimum 10240)")
             if sum(f.stat().st_size for f in logs.rglob("*") if f.is_file()) > 512 * 1024**2:
                 raise RuntimeError("Logs exceeded 512 MiB")
             monitor.check()
@@ -243,6 +250,7 @@ def main():
                     deadline = observation_started_at + args.seconds
                     event("observation_started", seconds=args.seconds)
                 event("sample", online=sorted(population), evidence=observer.summary(utc_now()),
+                      available_bytes=available, disk_free_bytes=disk_free, rss_bytes=rss(child.pid),
                       desync_samples=observer.desync_samples, desync_seconds=observer.desync_seconds(utc_now()))
                 sample_at = now + 15
             time.sleep(1)
