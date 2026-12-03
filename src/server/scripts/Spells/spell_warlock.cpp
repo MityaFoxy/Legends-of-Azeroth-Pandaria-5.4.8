@@ -27,6 +27,8 @@
 #include "Pet.h"
 #include "SpellHistory.h"
 #include "Random.h"
+#include "Battleground.h"
+#include <algorithm>
 
 enum WarlockSpells
 {
@@ -1014,41 +1016,53 @@ class spell_warl_soul_harverst : public SpellScriptLoader
         {
             PrepareAuraScript(spell_warl_soul_harverst_AuraScript);
 
-            uint32 update;
+            uint32 update = 0;
 
             bool Validate(SpellInfo const* /*spellInfo*/) override
             {
-                update = 0;
-
                 if (!sSpellMgr->GetSpellInfo(101976))
                     return false;
                 return true;
             }
 
-            void OnUpdate(uint32 diff)
+            void OnUpdate(uint32 diff, AuraEffect* /*aurEff*/)
             {
-                update += diff;
+                uint64 const elapsed = uint64(update) + diff;
+                update = uint32(elapsed % IN_MILLISECONDS);
 
-                if (update >= 1000)
+                // Keep the remaining milliseconds, but heal at most once after a long update.
+                if (elapsed >= IN_MILLISECONDS)
                 {
-                    if (Player* _player = GetCaster()->ToPlayer())
+                    Unit* holder = GetUnitOwner();
+                    if (!holder)
+                        return;
+                    Player* warlock = holder->GetCharmerOrOwnerPlayerOrPlayerItself();
+                    if (!warlock || !warlock->IsAlive() || warlock->IsInCombat() || warlock->InArena())
+                        return;
+                    if (Battleground const* bg = warlock->GetBattlegorund())
+                        if (bg->IsRatedBG())
+                            return;
+                    // The spell applies to its caster; use that one aura to heal the owner and pet.
+                    // Ignore a separately applied pet aura so it cannot heal twice.
+                    if (holder != warlock)
+                        return;
+                    auto heal = [](Unit* target)
                     {
-                        if (!_player->IsInCombat() && !_player->InArena() && _player->IsAlive())
-                        {
-                            _player->SetHealth(_player->GetHealth() + int32(_player->GetMaxHealth() / 50));
-
-                            if (Pet* pet = _player->GetPet())
-                                pet->SetHealth(pet->GetHealth() + int32(pet->GetMaxHealth() / 50));
-                        }
-                    }
-
-                    update = 0;
+                        if (!target || !target->IsAlive() || target->IsInCombat())
+                            return;
+                        uint32 const current = target->GetHealth();
+                        uint32 const maximum = target->GetMaxHealth();
+                        if (current < maximum)
+                            target->SetHealth(current + std::min(maximum - current, target->CountPctFromMaxHealth(2)));
+                    };
+                    heal(warlock);
+                    heal(warlock->GetPet());
                 }
             }
 
             void Register() override
             {
-                OnAuraUpdate += AuraUpdateFn(spell_warl_soul_harverst_AuraScript::OnUpdate);
+                OnEffectUpdate += AuraEffectUpdateFn(spell_warl_soul_harverst_AuraScript::OnUpdate, EFFECT_0, SPELL_AURA_DUMMY);
             }
         };
 
