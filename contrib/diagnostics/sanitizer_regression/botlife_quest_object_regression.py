@@ -13,10 +13,11 @@ assert all(token not in source for token in ('KillCreditGO(', 'SetQuestStatus(',
 mocks = r'''
 #include "BotLifeQuestObject.h"
 #include <cassert>
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 using uint32 = uint32_t;
-enum { GAMEOBJECT_TYPE_GOOBER=10, GO_READY=1, GO_STATE_READY=1, GAMEOBJECT_FIELD_FLAGS=1,
+enum { GAMEOBJECT_TYPE_QUESTGIVER=2, GAMEOBJECT_TYPE_GOOBER=10, GO_READY=1, GO_STATE_READY=1, GAMEOBJECT_FIELD_FLAGS=1,
        GO_FLAG_IN_USE=1, GO_FLAG_LOCKED=2, GO_FLAG_INTERACT_COND=4, GO_FLAG_NOT_SELECTABLE=16,
        QUEST_STATUS_INCOMPLETE=3, UNIT_STATE_ROOT=1, UNIT_STATE_STUNNED=2,
        UNIT_STATE_LOST_CONTROL=4, CMSG_GAMEOBJ_USE=1 };
@@ -29,10 +30,21 @@ struct GameObjectTemplate {
 };
 struct WorldPacket { WorldPacket(int,int) {} };
 namespace G3D {
-struct Vector3 { float x,y,z; };
+struct Vector3 {
+    float x,y,z;
+    Vector3 operator-(Vector3 other) const { return {x-other.x,y-other.y,z-other.z}; }
+    Vector3 operator+(Vector3 other) const { return {x+other.x,y+other.y,z+other.z}; }
+    float squaredLength() const { return x*x+y*y+z*z; }
+};
 struct Quat {
-    Quat toRotationMatrix() const { return {}; }
-    Vector3 operator*(Vector3 v) const { return v; }
+    int turn=0;
+    Quat toRotationMatrix() const { return *this; }
+    Quat transpose() const { return {-turn}; }
+    Vector3 operator*(Vector3 v) const {
+        if (turn==1) return {-v.y,v.x,v.z};
+        if (turn==-1) return {v.y,-v.x,v.z};
+        return v;
+    }
 };
 }
 namespace VMAP { enum class ModelIgnoreFlags { Nothing }; }
@@ -50,6 +62,8 @@ struct GameObject {
     Map* map=nullptr;
     GameObjectTemplate info;
     bool world=true, spawned=true, near=true;
+    float scale=1;
+    G3D::Quat rotation;
     uint32 phase=1, flags=0, lootState=GO_READY, goState=GO_STATE_READY;
     bool IsInWorld() const { return world; }
     bool isSpawned() const { return spawned; }
@@ -64,24 +78,31 @@ struct GameObject {
     uint32 GetGoState() const { return goState; }
     bool HasFlag(int, uint32 mask) const { return flags & mask; }
     bool IsAtInteractDistance(Player const*) const { return near; }
-    float GetObjectScale() const { return 1; }
+    float GetObjectScale() const { return scale; }
     float GetPositionX() const { return 0; }
     float GetPositionY() const { return 0; }
     float GetPositionZ() const { return 0; }
-    G3D::Quat GetWorldRotation() const { return {}; }
+    G3D::Quat GetWorldRotation() const { return rotation; }
     uint32 GetGUID() const { return 71; }
 };
 struct Map {
     GameObject* object=nullptr;
-    bool surfaceVisible=false;
+    bool surfaceVisible=false, faceVisible=false;
+    mutable unsigned faceRays=0;
     GameObject* GetGameObjectBySpawnId(uint32 guid) { return guid==157304 ? object : nullptr; }
     bool isInLineOfSight(float, float, float eyes, float x, float y, float z, uint32 phase, VMAP::ModelIgnoreFlags) const {
-        assert(eyes==1.5f && x==0 && y==0 && std::abs(z-0.65f)<0.0001f && phase==1);
+        assert(eyes==1.5f && phase==1);
+        if (object->info.type==GAMEOBJECT_TYPE_QUESTGIVER) {
+            if (std::abs(y-2)<0.001f && x==0 && z==eyes) { ++faceRays; return faceVisible; }
+            return false;
+        }
+        assert(x==0 && y==0 && std::abs(z-0.65f)<0.0001f);
         return surfaceVisible;
     }
 };
 struct Player {
     Map map;
+    float y=0;
     uint32 status=QUEST_STATUS_INCOMPLETE, counter=0, calls=0;
     bool combat=false, los=true, grant=true, visible=true;
     bool IsInWorld() const { return true; }
@@ -102,7 +123,7 @@ struct Player {
     bool CanSeeOrDetect(GameObject const*, bool implicit, bool distance) const { assert(!implicit && distance); return visible; }
     bool IsWithinLOSInMap(GameObject const*) const { return los; }
     float GetPositionX() const { return 0; }
-    float GetPositionY() const { return 0; }
+    float GetPositionY() const { return y; }
     float GetPositionZ() const { return 0; }
     float GetCollisionHeight() const { return 1.5f; }
     void HandleGameObjectUseOpcode(WorldPackets::GameObject::GameObjUse& packet) {
@@ -116,6 +137,21 @@ int main() {
     QuestPlanData data{26717,"The Yorgen Worgen",QuestPlanReason::None,{}, {},
         {{266720,204777,1,{},QuestObjectiveKind::GameObject}}};
     QuestSpawn target{157304,204777,0,1,0,0,0};
+    // The rotated, scaled questgiver exposes a side to the player. A wall in
+    // front of that side must still prevent the interaction.
+    {
+        Player player; GameObject object; player.map.object=&object; object.map=&player.map;
+        object.info.type=GAMEOBJECT_TYPE_QUESTGIVER; object.rotation.turn=1; object.scale=2;
+        sGameObjectDisplayInfoStore.bounds={-1,-0.4f,0,1,0.4f,2.4f};
+        player.y=2.8f; player.los=false; player.map.faceVisible=true;
+        assert(!QuestObjectApproachRejection(player,&object) && player.map.faceRays==1);
+        player.map.faceVisible=false;
+        assert(std::string_view(QuestObjectApproachRejection(player,&object))=="object-line-of-sight-blocked");
+        player.y=0; player.map.faceVisible=true;
+        assert(std::string_view(QuestObjectApproachRejection(player,&object))=="object-line-of-sight-blocked");
+        assert(player.map.faceRays==2);
+        sGameObjectDisplayInfoStore.bounds={};
+    }
     for (int scenario=0;scenario<13;++scenario) {
         Player player;
         GameObject object;
