@@ -24,6 +24,7 @@ struct QuestSpawn
 {
     uint32_t guid = 0, entry = 0, mapId = 0, phaseMask = 0;
     float x = 0, y = 0, z = 0;
+    bool isGameObject = false;
 };
 
 enum class QuestObjectiveKind { Kill, Loot, GameObject };

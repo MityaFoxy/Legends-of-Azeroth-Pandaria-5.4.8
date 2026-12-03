@@ -29,13 +29,15 @@ def definition(source, signature):
 for forbidden in ("AddQuest(", "CompleteQuest(", "KilledMonsterCredit(", "RewardQuest(",
                   "MoveTo(", "TeleportTo(", "SetQuestStatus(", "CanAddQuest("):
     assert forbidden not in re.sub(r"//[^\n]*", "", native + diagnostic), forbidden
-assert native.count("WorldDatabase.") == 3
+assert native.count("WorldDatabase.") >= 4
 assert "l.lootmode=0 OR (l.lootmode & 1)" in native
 assert "pool_gameobject" in native and "game_event_gameobject" in native
+assert "SELECT g.guid FROM gameobject g" in native
+assert "gameObjectEnders" in native
 reader = definition(native, "QuestPlayerSnapshot ReadQuestPlayer(")
 assert "WorldDatabase" not in reader
 assert "LIMIT 4097" in native and "GetRowCount() > 4096" in native
-assert "entries.size() > 256" in native
+assert "entries.size() + gameObjectEnders.size() > 256" in native
 assert "spawn->phaseid || spawn->phaseGroup" in native
 assert "pool_creature" in native and "game_event_creature" in native
 assert "GetCreatureQuestRelationMapHACK" in native
@@ -138,6 +140,23 @@ bool IsTravelTestEnabled() { return travel; }
 tests = r'''
 int main()
 {
+    Quest delivery;
+    QuestPlanData deliveryData{14267, "Delivery", QuestPlanReason::None, {}, {}, {}};
+    Player courier;
+    mgr.quest = &delivery;
+    courier.status = QUEST_STATUS_COMPLETE;
+    auto delivered = ReadQuestPlayer(deliveryData, courier);
+    assert(delivered.progress == QuestProgress::Complete && delivered.eligibility == QuestPlanReason::None);
+    for (auto status : {QUEST_STATUS_NONE, QUEST_STATUS_INCOMPLETE})
+    {
+        courier.status = status;
+        assert(ReadQuestPlayer(deliveryData, courier).eligibility == QuestPlanReason::UnsupportedQuest);
+    }
+    courier.status = QUEST_STATUS_REWARDED;
+    assert(ReadQuestPlayer(deliveryData, courier).progress == QuestProgress::Rewarded);
+    delivery.flags = QUEST_FLAGS_AUTO_COMPLETE;
+    assert(!Supported(delivery));
+
     Quest quest;
     quest.objectives.push_back({10, 42, QUEST_OBJECTIVE_MONSTER, 0, 200, 5, 0, {}, {}});
     assert(Supported(quest));

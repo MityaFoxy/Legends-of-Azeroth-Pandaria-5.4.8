@@ -469,7 +469,7 @@ private:
     {
         QuestSpawn destination = *_target;
         // The safety layer resolves creature entries. A gameobject is a fixed destination.
-        if (_stage == QuestPlanStage::Interact)
+        if (_stage == QuestPlanStage::Interact || (_stage == QuestPlanStage::TurnIn && destination.isGameObject))
             destination.entry = 0;
         return destination;
     }
