@@ -80,8 +80,9 @@ def main():
     quest_ids = args.quest_ids if args.quest_ids is not None else [args.quest_id]
     if not 1 <= len(guids) <= 2 or min(guids) < 1 or max(guids) > 0xFFFFFFFF or not 0 < min(quest_ids) <= max(quest_ids) <= 0xFFFFFFFF:
         parser.error("Require 1..2 positive uint32 GUIDs and a positive quest id")
-    if not 180 <= args.seconds <= 3600 or not args.run.is_absolute():
-        parser.error("Require fresh absolute run directory and 180..3600 seconds")
+    max_seconds = 8 * 3600 if args.profile == "quest-life" else 3600
+    if not 180 <= args.seconds <= max_seconds or not args.run.is_absolute():
+        parser.error(f"Require fresh absolute run directory and 180..{max_seconds} seconds")
     if args.profile == "quest-life" and args.seconds < 600:
         parser.error("quest-life requires at least 600 seconds for work and cooldown")
     os.umask(0o077)
@@ -128,6 +129,8 @@ def main():
     child = None
     error = None
     observation_end = None
+    observation_started_at = None
+    observed_seconds = 0
     monitor = SanitizerMonitor(logs)
     lock = (args.run.parent / ".botlife-quest-run.lock").open("a")
     try:
@@ -236,7 +239,8 @@ def main():
                 if not observing and population == set(guids):
                     observing = True
                     observer.begin(utc_now())
-                    deadline = time.monotonic() + args.seconds
+                    observation_started_at = time.monotonic()
+                    deadline = observation_started_at + args.seconds
                     event("observation_started", seconds=args.seconds)
                 event("sample", online=sorted(population), evidence=observer.summary(utc_now()),
                       desync_samples=observer.desync_samples, desync_seconds=observer.desync_seconds(utc_now()))
@@ -254,6 +258,8 @@ def main():
         event("failure", reason=error)
     finally:
         observation_end = observation_end or utc_now()
+        if observation_started_at is not None:
+            observed_seconds = time.monotonic() - observation_started_at
         evidence = observer.summary(observation_end)
         if child and child.poll() is None:
             if stop_server(child, event):
@@ -266,6 +272,7 @@ def main():
             except Exception as exc:
                 error = error or str(exc)
         write_json(args.run / "result.json", dict(error=error, evidence=evidence,
+                   requested_seconds=args.seconds, observed_seconds=observed_seconds,
                    combat_observed=any(row["combat_pauses"] for row in evidence.values()),
                    desync_samples=observer.desync_samples, acceptance_profile=profile,
                    desync_seconds=observer.desync_seconds(observation_end),
