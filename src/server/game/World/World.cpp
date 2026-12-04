@@ -3440,7 +3440,8 @@ void World::UpdateSessions(uint32 diff)
         next = itr;
         ++next;
         WorldSession* pSession = itr->second;
-        if (!pSession->GetPlayer() || m_disconnects[pSession->GetAccountId()] + 60 < currTime)
+        // The final session update must log players out while their maps still exist.
+        if (IsStopped() || !pSession->GetPlayer() || m_disconnects[pSession->GetAccountId()] + 60 < currTime)
         {
             _offlineSessions.erase(itr);
             delete pSession;

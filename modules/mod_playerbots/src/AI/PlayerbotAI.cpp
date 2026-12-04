@@ -36,6 +36,7 @@
 #include "LFGMgr.h"
 #include "MapManager.h"
 #include "MotionMaster.h"
+#include "MovementActions.h"
 #include "MoveSpline.h"
 #include "MoveSplineInit.h"
 #include "Player.h"
@@ -975,7 +976,9 @@ void PlayerbotAI::DoNextAction(bool min)
         return;
 
     bool minimal = !AllowActivity();
-    _currentEngine->DoNextAction(nullptr, 0, (minimal || min));
+    if (!_currentEngine->DoNextAction(nullptr, 0, (minimal || min)) &&
+        _currentState == BOT_STATE_NON_COMBAT && bot->IsInCombat())
+        MovementAction(this, "flee").RetreatFromUntargetableAttackers();
 
     if (minimal)
     {
