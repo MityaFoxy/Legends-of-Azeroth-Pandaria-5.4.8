@@ -1620,6 +1620,31 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
     return {start, {fallbackX, fallbackY, fallbackZ}};
 }
 
+void MovementAction::RetreatFromUntargetableAttackers()
+{
+    if (botAI->GetMaster() || bot->GetGroup() || bot->GetMap()->Instanceable() || bot->GetVictim() ||
+        bot->GetVehicle() || bot->GetTransport() || bot->IsFlying() || bot->isMoving() ||
+        !bot->movespline->Finalized() || bot->IsNonMeleeSpellCasted(false))
+        return;
+
+    Creature* nearest = nullptr;
+    for (Unit* attacker : bot->getAttackers())
+    {
+        if (!attacker->IsAlive() || attacker->GetVictim() != bot)
+            continue;
+        Creature* creature = attacker->ToCreature();
+        if (!creature || creature->IsControlledByPlayer() || !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE))
+            return;
+        if (!nearest || bot->GetDistanceOrder(creature, nearest))
+            nearest = creature;
+    }
+
+    // Take a ground route out of reach. The creature's own leash ends the fight.
+    if (nearest && MoveAway(nearest, sPlayerbotAIConfig->sightDistance))
+        TC_LOG_DEBUG("playerbots.execution", "event=retreat-untargetable bot={} attacker={} entry={}",
+            bot->GetGUID().GetCounter(), nearest->GetGUID().GetCounter(), nearest->GetEntry());
+}
+
 bool MovementAction::MoveAway(Unit* target, float distance, bool backwards)
 {
     ActionExecutionTrace::Target(target);
