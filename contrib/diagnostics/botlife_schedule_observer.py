@@ -1,11 +1,47 @@
 """Observe scheduler contracts from native lifecycle logs, without world access."""
+from __future__ import annotations
+
+from bisect import bisect_left, insort
 from collections import Counter
+from dataclasses import dataclass
 import datetime
 import re
 
 
 def log_time(line):
     return datetime.datetime.strptime(line.split()[0], "%Y-%m-%d_%H:%M:%S")
+
+
+@dataclass(eq=False)
+class ActivityGap:
+    started: datetime.datetime
+    following: str
+    reason: str
+    result: str
+    ended: datetime.datetime | None = None
+    matched_transition: bool = False
+
+    def close(self, when, activity, reason):
+        self.ended = when
+        # ActivityContext::Transition calls Start synchronously. Its two log
+        # messages can straddle a second, even with executor messages in between.
+        self.matched_transition = (self.result in ("completed", "failed") and
+                                   (activity, reason) == (self.following, self.reason) and
+                                   (when - self.started).total_seconds() <= 1)
+
+    def segments(self, start, end, when, revivals):
+        if self.matched_transition:
+            yield start, end, "TRANSITION"
+            return
+        if self.result == "interrupted" and self.reason == "death":
+            index = bisect_left(revivals, self.started)
+            if index < len(revivals) and revivals[index] <= min(self.ended or when, when):
+                revived = min(end, revivals[index])
+                if revived > start:
+                    yield start, revived, "DEATH"
+                    start = revived
+        if start < end:
+            yield start, end, "UNOBSERVED"
 
 
 class ScheduleObserver:
@@ -20,7 +56,7 @@ class ScheduleObserver:
                                objective_progress_events=Counter(), objective_counts={},
                                max_outing_active_ms=0, max_outing_wall_seconds=0, travel_commands=0) for guid in guids}
         self.states = {guid: dict(activity=None, paused=False, native_quest=False, selected=False, ready_executor=False,
-                                 last=None, seconds=Counter(), segments=[], native_seconds=0.0, pause_reason=None,
+                                 last=None, segments=[], gap=None, revivals=[], native_seconds=0.0, pause_reason=None,
                                  quest_active_seconds=0.0, quest_wall_seconds=0.0, outing_started=None,
                                  objective_counts={},
                                  outing_ms=0, continuing=False) for guid in guids}
@@ -51,6 +87,18 @@ class ScheduleObserver:
             return 0.0
         return max(0.0, (when - max(state["last"] or self.window_start, self.window_start)).total_seconds())
 
+    def inspect_execution(self, line):
+        if ("[playerbots.execution] event=action-execution " not in line or
+                not re.search(r"\baction='(?:revive from corpse|spirit healer)' ", line)):
+            return
+        fields = dict(re.findall(r"\b([a-z_]+)=([^\s]+)", line))
+        if not all(fields.get(key) == "true" for key in ("raw", "result", "alive")):
+            return
+        state = self.states.get(int(fields["bot"]))
+        if state is not None:
+            # The two appenders can be drained on different controller ticks.
+            insort(state["revivals"], log_time(line))
+
     def inspect(self, line):
         match = re.search(r"\b(?:guid|bot)=(\d+)|Low: (\d+)", line)
         if not match:
@@ -65,10 +113,9 @@ class ScheduleObserver:
         if state["activity"] == "QUEST" and not state["paused"] and state["last"] is not None:
             state["quest_active_seconds"] += (when - state["last"]).total_seconds()
         span = self._span(state, when)
-        state["seconds"][self._activity(state)] += span
         if span:
             self._append_segment(state["segments"], when - datetime.timedelta(seconds=span),
-                                 when, self._activity(state))
+                                 when, state["gap"] or self._activity(state))
         if state["activity"] == "QUEST":
             state["quest_wall_seconds"] += span
         if state["activity"] == "QUEST" and state["native_quest"] and not state["paused"]:
@@ -128,12 +175,16 @@ class ScheduleObserver:
                 state["quest_active_seconds"] = 0.0
             state["activity"] = None
             state["paused"] = False
+            state["gap"] = ActivityGap(when, following, fields["reason"], fields["result"])
         elif "BotLife bot=" in line and fields.get("event") == "start":
             if state["activity"] is not None:
                 raise RuntimeError("Activity replaced without a lifecycle transition")
             activity = fields["activity"]
             if activity not in ("FREE", "QUEST", "TOWN", "REST", "WALK", "LEISURE"):
                 raise RuntimeError("Unknown activity")
+            if state["gap"] is not None:
+                state["gap"].close(when, activity, fields["reason"])
+                state["gap"] = None
             if activity == "QUEST" and not state["continuing"] and row["last_outing_end"]:
                 gap = (when - datetime.datetime.fromisoformat(row["last_outing_end"])).total_seconds()
                 if gap + 1 < self.cooldown:  # Native log precision is one second.
@@ -180,9 +231,10 @@ class ScheduleObserver:
         result = {}
         for guid, row in self.rows.items():
             state = self.states[guid]
-            seconds = state["seconds"].copy()
+            seconds = Counter({self._activity(state): 0.0})
+            for start, end, activity in self._timeline(state, when):
+                seconds[activity] += (end - start).total_seconds()
             span = self._span(state, when)
-            seconds[self._activity(state)] += span
             native = state["native_seconds"]
             if state["activity"] == "QUEST" and state["native_quest"] and not state["paused"]:
                 native += span
@@ -210,24 +262,30 @@ class ScheduleObserver:
         else:
             segments.append((start, end, activity))
 
+    def _timeline(self, state, when):
+        segments = state["segments"].copy()
+        span = self._span(state, when)
+        if span:
+            self._append_segment(segments, when - datetime.timedelta(seconds=span),
+                                 when, state["gap"] or self._activity(state))
+        for start, end, activity in segments:
+            if isinstance(activity, ActivityGap):
+                yield from activity.segments(start, end, when, state["revivals"])
+            else:
+                yield start, end, activity
+
     def desync_seconds(self, when):
         """Intersect the two event timelines; short walks can fall between SQL samples."""
         if len(self.states) != 2 or self.window_start is None:
             return 0.0
-        timelines = []
-        for state in self.states.values():
-            segments = state["segments"].copy()
-            span = self._span(state, when)
-            if span:
-                self._append_segment(segments, when - datetime.timedelta(seconds=span),
-                                     when, self._activity(state))
-            timelines.append(segments)
-        left, right = timelines
+        left, right = (list(self._timeline(state, when)) for state in self.states.values())
         i = j = 0
         total = 0.0
         while i < len(left) and j < len(right):
             start, end = max(left[i][0], right[j][0]), min(left[i][1], right[j][1])
-            if end > start and left[i][2] != right[j][2] and "UNOBSERVED" not in (left[i][2], right[j][2]):
+            left_activity, right_activity = left[i][2], right[j][2]
+            if (end > start and left_activity != right_activity and
+                    {"UNOBSERVED", "TRANSITION"}.isdisjoint((left_activity, right_activity))):
                 total += (end - start).total_seconds()
             if left[i][1] <= right[j][1]:
                 i += 1
@@ -236,7 +294,7 @@ class ScheduleObserver:
         return total
 
     def validate(self, when, profile):
-        for row in self.summary(when).values():
+        for guid, row in self.summary(when).items():
             if (row["walks"] < profile["min_walks"] or row["leisure"] < profile["min_leisure"] or
                     len(row["cooldown_gaps"]) < profile["min_cooldown_gaps"]):
                 raise RuntimeError("Missing completed walk/leisure or a verified cooldown gap")
@@ -244,8 +302,10 @@ class ScheduleObserver:
                 raise RuntimeError("Quest time share exceeds the declared profile")
             if row["max_outing_active_ms"] > profile["max_outing_active_ms"]:
                 raise RuntimeError("Quest outing exceeds the declared profile")
-            if row["seconds"].get("UNOBSERVED", 0) > profile["max_unobserved_seconds"]:
-                raise RuntimeError("Incomplete activity coverage")
+            missing = row["seconds"].get("UNOBSERVED", 0)
+            if missing > profile["max_unobserved_seconds"]:
+                raise RuntimeError(f"Incomplete activity coverage for bot {guid}: {missing:g}s "
+                                   f"(limit {profile['max_unobserved_seconds']:g}s)")
             if row["native_quest_seconds"] < profile.get("min_native_quest_seconds", 0):
                 raise RuntimeError("Missing running native quest work")
             if sum(row["objective_progress_events"].values()) < profile.get("min_objective_progress_events", 0):

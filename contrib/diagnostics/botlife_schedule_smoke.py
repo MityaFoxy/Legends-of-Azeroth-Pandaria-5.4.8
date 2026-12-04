@@ -49,6 +49,13 @@ def profile_settings(name):
     return profile, quest_ms, cooldown_ms
 
 
+def observe_logs(reader, logs, observer):
+    for line in reader.read_lines(logs / "BotLife.log").splitlines():
+        observer.inspect(line)
+    for line in reader.read_lines(logs / "Execution.log").splitlines():
+        observer.inspect_execution(line)
+
+
 def verify_candidate_roster(text, guids, quest_ids):
     lines = text.splitlines()
     if not lines or lines[0].split("\t")[:7] != ["distance", "guid", "name", "class", "level", "map", "quest"]:
@@ -183,12 +190,14 @@ def main():
             "Updates.EnableDatabases": "0", "Playerbots.Updates.EnableDatabases": "0",
             "Appender.BotLife": "2,1,7,BotLife.log,a,0", "Logger.playerbots.botlife": "2,BotLife",
             "Appender.Navigation": "2,2,7,Navigation.log,a,67108864", "Logger.playerbots.navigation": "2,Navigation",
+            "Appender.Execution": "2,2,7,Execution.log,a,67108864", "Logger.playerbots.execution": "2,Execution",
         })
         bots = optional_overlay((args.config_dir / "playerbots.conf").read_text(), {
             "AiPlayerbot.Enabled": "1", "AiPlayerbot.RandomBotAutologin": "0", "AiPlayerbot.RandomBotLoginAtStartup": "0",
             "AiPlayerbot.MinRandomBots": str(len(guids)), "AiPlayerbot.MaxRandomBots": str(len(guids)),
             "AiPlayerbot.RandomBotJoinBG": "0", "AiPlayerbot.RandomBotAutoJoinBG": "0",
             "AiPlayerbot.RandomBotJoinLfg": "0", "AiPlayerbot.BattlegroundTest": "0",
+            "AiPlayerbot.ExecutionDiagnostics": "1",
         })
         life = optional_overlay((source / "modules/mod_botlife/config/botlife.conf.dist").read_text(), {
             "AiPlayerbot.BotLife.Enabled": "1", "AiPlayerbot.BotLife.BotGuids": json.dumps(args.guids),
@@ -237,8 +246,7 @@ def main():
                 requested.add(guid)
                 next_login = now + 30
                 event("login_requested", guid=guid)
-            for line in reader.read_lines(logs / "BotLife.log").splitlines():
-                observer.inspect(line)
+            observe_logs(reader, logs, observer)
             if now >= sample_at:
                 population = online()
                 observer.population(population, requested)
@@ -256,8 +264,7 @@ def main():
             time.sleep(1)
         if not observing or seen != set(guids):
             raise RuntimeError("Roster did not come online before startup deadline")
-        for line in reader.read_lines(logs / "BotLife.log").splitlines():
-            observer.inspect(line)
+        observe_logs(reader, logs, observer)
         observer.population(online(), requested)
         observation_end = utc_now()
         observer.validate(observation_end, profile)
