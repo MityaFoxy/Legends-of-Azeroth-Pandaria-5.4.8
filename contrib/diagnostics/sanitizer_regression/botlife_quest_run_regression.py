@@ -353,6 +353,11 @@ struct Scene {
     ActivityResult tick(uint32 elapsed=1) { clockMs+=elapsed; return run->Update(ai,elapsed); }
 };
 int main() {
+    { Scene s; s.bot.snapshot.progress=QuestProgress::NotTaken;
+      QuestSpawn alternative{22,20,1,1,140,0,0}; s.data.starters.push_back(alternative);
+      s.run=MakeQuestExecutor(s.ai,s.data,alternative); s.run->Start(s.ai);
+      assert(s.tick()==ActivityResult::Running);
+      assert(NativeTravelMovement::lastTarget.x==140 && !s.bot.accepts); }
     { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
       assert(clear.Start(11)); assert(clear.Update(1)==ClearanceResult::Running && s.ai.attacks==1);
       clockMs+=29999; assert(clear.Update(1)==ClearanceResult::Running && s.bot.victim);

@@ -55,7 +55,7 @@ assert "BotLife" not in ai_header
 assert "class PlayerbotAIExtension" in extension
 assert "SuppressBaseNonCombatAction" in extension
 assert "sPlayerbotAIExtensionRegistry->Register(&CreateBotLifeExtension)" in module
-assert "&BotLife::CreateScheduledExecutor" in module
+assert "BotLife::CreateScheduledExecutorFactory()" in module
 assert "LoadScheduledQuestConfig" in module
 assert "InitializeScheduledQuestData" in module
 

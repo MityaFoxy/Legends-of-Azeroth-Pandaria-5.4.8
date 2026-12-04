@@ -15,12 +15,14 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "Config.h"
 #include "Log.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include "Timer.h"
 #include "Util.h"
 
 namespace BotLife
@@ -57,24 +59,49 @@ double PlanDistanceSquared(QuestPlan const& plan, QuestPlayerSnapshot const& pla
         std::numeric_limits<double>::infinity();
 }
 
-QuestPlanData const* SelectCatalog(Player& bot, char const*& reason)
+QuestStarterRoute StarterRoute(Player const& bot, uint32_t quest, QuestSpawn const& starter)
+{
+    return {quest, starter.guid, starter.mapId, bot.GetInstanceId(), bot.GetPhaseMask()};
+}
+
+QuestPlanData const* SelectCatalog(Player& bot, QuestAcquireHistory const& history,
+    std::optional<QuestSpawn>& selectedStarter, char const*& reason)
 {
     std::vector<ScheduledQuestCandidate> candidates;
     candidates.reserve(catalogs.size());
+    std::map<uint32_t, QuestSpawn> starters;
+    uint32_t const now = getMSTime();
     bool activeQuest = false;
+    bool deferred = false;
     for (auto const& [questId, data] : catalogs)
     {
         QuestPlayerSnapshot const player = ReadQuestPlayer(data, bot);
         activeQuest |= player.progress == QuestProgress::Active || player.progress == QuestProgress::Complete;
-        QuestPlan const plan = BuildQuestPlan(data, player);
+        QuestPlan plan = BuildQuestPlan(data, player);
+        if (plan.stage == QuestPlanStage::Acquire)
+        {
+            std::unordered_set<uint32_t> excluded;
+            while (plan.starter && history.Remaining(StarterRoute(bot, questId, *plan.starter),
+                std::sqrt(DistanceSquared(*plan.starter, player)), now))
+            {
+                excluded.insert(plan.starter->guid);
+                plan.starter = FindNearestQuestSpawn(data.starters, player, &excluded);
+                deferred = true;
+            }
+            if (!plan.starter)
+                continue;
+            starters.emplace(questId, *plan.starter);
+        }
         candidates.push_back({questId, plan.stage, PlanDistanceSquared(plan, player)});
     }
     std::optional<uint32_t> const selected = SelectScheduledQuest(candidates, !activeQuest);
     if (!selected)
     {
-        reason = activeQuest ? "active-unplannable" : "no-eligible-candidate";
+        reason = activeQuest ? "active-unplannable" : deferred ? "acquire-route-backoff" : "no-eligible-candidate";
         return nullptr;
     }
+    if (auto starter = starters.find(*selected); starter != starters.end())
+        selectedStarter = starter->second;
     auto const it = catalogs.find(*selected);
     reason = it == catalogs.end() ? "catalog-missing" : "selected";
     return it == catalogs.end() ? nullptr : &it->second;
@@ -83,7 +110,7 @@ QuestPlanData const* SelectCatalog(Player& bot, char const*& reason)
 class ScheduledQuestExecutor final : public ActivityExecutor
 {
 public:
-    explicit ScheduledQuestExecutor(uint32_t duration) : _duration(duration) { }
+    ScheduledQuestExecutor(uint32_t duration, QuestAcquireHistory& history) : _history(history), _duration(duration) { }
 
     ActivityType GetType() const override { return ActivityType::Quest; }
 
@@ -93,7 +120,8 @@ public:
         _result = ActivityResult::Failed;
         Player* bot = ai.GetBot();
         char const* selection = bot ? "no-eligible-candidate" : "missing-bot";
-        QuestPlanData const* data = bot ? SelectCatalog(*bot, selection) : nullptr;
+        _starter.reset();
+        QuestPlanData const* data = bot ? SelectCatalog(*bot, _history, _starter, selection) : nullptr;
         if (!data)
         {
             TC_LOG_INFO("playerbots.botlife", "BotLife scheduled-quest guid={} event=select result=none reason={}",
@@ -101,7 +129,11 @@ public:
             return;
         }
         _questId = data->questId;
-        _inner = MakeQuestExecutor(ai, *data);
+        if (_starter)
+            _startDistance = bot->GetExactDist(_starter->x, _starter->y, _starter->z);
+        else
+            _history.Accepted(_questId);
+        _inner = MakeQuestExecutor(ai, *data, _starter);
         if (!_inner)
             return;
         _inner->Start(ai);
@@ -118,12 +150,27 @@ public:
         _elapsed += std::min(elapsed, available);
         if (_elapsed >= _duration)
         {
+            if (Player* bot = ai.GetBot(); bot && _starter)
+            {
+                if (bot->GetQuestStatus(_questId) == QUEST_STATUS_NONE)
+                {
+                    double const distance = bot->GetExactDist(_starter->x, _starter->y, _starter->z);
+                    uint32_t const delay = _history.BudgetExpired(StarterRoute(*bot, _questId, *_starter),
+                        _startDistance, distance, getMSTime(), GetScheduleSettings().outingCooldownMs);
+                    TC_LOG_INFO("playerbots.botlife", "BotLife scheduled-quest guid={} quest={} event=acquire-budget spawn={} start_distance={} end_distance={} retry_ms={}",
+                        bot->GetGUID().GetCounter(), _questId, _starter->guid, _startDistance, distance, delay);
+                }
+                else
+                    _history.Accepted(_questId);
+            }
             _inner->Interrupt(ai, InterruptReason::BudgetExpired);
             TC_LOG_INFO("playerbots.botlife", "BotLife scheduled-quest guid={} quest={} event=budget-expired elapsed_ms={}",
                 ai.GetBot() ? ai.GetBot()->GetGUID().GetCounter() : 0, _questId, _elapsed);
             return _result = ActivityResult::Failed;
         }
         ActivityResult const result = _inner->Update(ai, elapsed);
+        if (result == ActivityResult::Completed)
+            _history.Accepted(_questId);
         if (result == ActivityResult::Completed || result == ActivityResult::Failed)
             _result = result;
         return result;
@@ -152,7 +199,10 @@ public:
     bool HoldsNonCombat() const override { return _inner && _inner->HoldsNonCombat(); }
 
 private:
+    QuestAcquireHistory& _history;
     std::unique_ptr<ActivityExecutor> _inner;
+    std::optional<QuestSpawn> _starter;
+    double _startDistance = 0;
     uint32_t _duration = 0;
     uint32_t _elapsed = 0;
     uint32_t _questId = 0;
@@ -207,14 +257,18 @@ void InitializeScheduledQuestData()
 
 bool IsScheduledQuestEnabled() { return enabled && !catalogs.empty() && IsSchedulerEnabled(); }
 
-std::unique_ptr<ActivityExecutor> CreateScheduledExecutor(ActivityType activity, uint32_t duration)
+ActivityContext::ExecutorFactory CreateScheduledExecutorFactory()
 {
-    if (activity == ActivityType::Quest && IsScheduledQuestEnabled())
-        return std::make_unique<ScheduledQuestExecutor>(duration);
-    if (IsSchedulerEnabled() && (activity == ActivityType::Town || activity == ActivityType::Leisure))
-        return CreateServiceExecutor(activity, duration);
-    if (IsSchedulerEnabled() && activity == ActivityType::Walk)
-        return CreateWalkExecutor(duration);
-    return CreateExecutor(activity, duration);
+    // Each activity context owns its factory for the lifetime of one bot.
+    return [history = QuestAcquireHistory{}](ActivityType activity, uint32_t duration) mutable -> std::unique_ptr<ActivityExecutor>
+    {
+        if (activity == ActivityType::Quest && IsScheduledQuestEnabled())
+            return std::make_unique<ScheduledQuestExecutor>(duration, history);
+        if (IsSchedulerEnabled() && (activity == ActivityType::Town || activity == ActivityType::Leisure))
+            return CreateServiceExecutor(activity, duration);
+        if (IsSchedulerEnabled() && activity == ActivityType::Walk)
+            return CreateWalkExecutor(duration);
+        return CreateExecutor(activity, duration);
+    };
 }
 }

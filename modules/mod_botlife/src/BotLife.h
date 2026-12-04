@@ -2,6 +2,7 @@
 #define _BOTLIFE_H
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 #include "BotLifeTypes.h"
@@ -63,7 +64,7 @@ std::unique_ptr<ActivityExecutor> CreateExecutor(ActivityType activity, uint32_t
 class ActivityContext final : public PlayerbotAIExtension
 {
 public:
-    using ExecutorFactory = std::unique_ptr<ActivityExecutor> (*)(ActivityType, uint32_t);
+    using ExecutorFactory = std::function<std::unique_ptr<ActivityExecutor>(ActivityType, uint32_t)>;
     using SingleRunFactory = std::unique_ptr<ActivityExecutor> (*)(PlayerbotAI&);
     using NeedsReader = ScheduleNeeds (*)(PlayerbotAI&);
     explicit ActivityContext(ExecutorFactory factory = &CreateExecutor, SingleRunFactory singleRun = nullptr,
@@ -87,9 +88,9 @@ private:
     void Transition(PlayerbotAI& botAI, ActivityType activity, ActivityResult result, char const* reason,
         uint32_t duration = 0);
 
+    ExecutorFactory _factory;
     std::unique_ptr<ActivityExecutor> _executor;
     std::unique_ptr<LifeSchedule> _schedule;
-    ExecutorFactory _factory;
     SingleRunFactory _singleRun;
     NeedsReader _needsReader;
     bool _singleRunConsumed = false;
