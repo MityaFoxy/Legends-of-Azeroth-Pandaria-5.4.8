@@ -16874,10 +16874,19 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
         return;
     if (Quest const* nextQuest = GetNextQuest(current, quest); nextQuest && CanTakeQuest(nextQuest, false))
     {
-        if (nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true))
+        bool const autoAccept = nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true);
+        bool const wasVisible = autoAccept && CanSeeOrDetect(current);
+        if (autoAccept)
             AddQuestAndCheckCompletion(nextQuest, current);
-        if (Object* nextGiver = giver.Resolve(*this))
-            PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, nextGiver->GetGUID(), true, false);
+
+        // A scene can hide the original giver while a new actor takes its place.
+        WorldObject* nextGiver = Object::ToWorldObject(giver.Resolve(*this));
+        if (!nextGiver || (wasVisible && !CanSeeOrDetect(nextGiver)))
+        {
+            PlayerTalkClass->ClearMenus();
+            return;
+        }
+        PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, nextGiver->GetGUID(), true, false);
     }
 
     PlayerTalkClass->ClearMenus();

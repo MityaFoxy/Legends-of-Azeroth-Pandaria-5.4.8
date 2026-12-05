@@ -47,7 +47,7 @@ struct Object {
 };
 struct WorldObject: Object {
     using Object::Object;
-    int identity=17; uint32 map=1, instance=0; bool inWorld=true;
+    int identity=17; uint32 map=1, instance=0; bool inWorld=true, visible=true;
     uint32 GetMapId() const { return map; } uint32 GetInstanceId() const { return instance; }
     int FindMap() const { return identity; } bool IsInWorld() const { return inWorld; }
     WorldObject* ToWorldObject() override { return this; }
@@ -75,6 +75,7 @@ struct Player: WorldObject {
     Player():WorldObject(4) {}
     Object* available=nullptr; Quest next; bool offer=true; std::function<void()> onAccept=[]{};
     Menu menu; Menu* PlayerTalkClass=&menu;
+    bool CanSeeOrDetect(WorldObject const* world) const { return world->visible; }
     void SendQuestGiverStatusMultiple() {} void SetSaveTimer(int) {}
     Quest const* GetNextQuest(Object*,Quest const*) { return offer ? &next:nullptr; }
     bool CanTakeQuest(Quest const*,bool) const { return true; } bool CanAddQuest(Quest const*,bool) const { return true; }
@@ -119,6 +120,11 @@ int main() {
         verify(obj,{"status","player","script","accept"}); obj->inWorld=true;
         p.onAccept=[&]{obj->destroyed=true;};
         verify(obj,{"status","player","script","accept"}); obj->destroyed=false;
+        p.onAccept=[&]{obj->visible=false;};
+        verify(obj,{"status","player","script","accept"});
+        // A direct scripted turn-in can start with an already hidden giver.
+        verify(obj,{"status","player","script","accept","details","ai"});
+        obj->visible=true;
     }
     p.onAccept=[&]{npc.alive=false;}; verify(&npc,{"status","player","script","accept"});
     verify(&npc,{"status","player","script","accept","details","ai"}); // Giver was already dead at the start.
