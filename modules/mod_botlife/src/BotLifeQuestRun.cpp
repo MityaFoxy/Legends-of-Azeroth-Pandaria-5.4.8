@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "DBCStores.h"
 #include "Log.h"
+#include "ObjectGuid.h"
 #include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
