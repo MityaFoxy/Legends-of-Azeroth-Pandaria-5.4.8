@@ -656,14 +656,22 @@ EventMgr::LuaEvent::LuaEvent(EventProcessor* _events, int _funcRef, uint32 _dela
 
 EventMgr::LuaEvent::~LuaEvent()
 {
-    if (events)
-    {
-        // Attempt to remove the pointer from LuaEvents
-        EventMgr::EventMap::const_iterator it = sEluna->m_EventMgr.LuaEvents.find(events); // Get event set
-        if (it != sEluna->m_EventMgr.LuaEvents.end())
-            sEluna->m_EventMgr.LuaEvents[events].erase(this); // Remove pointer
-    }
-    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, funcRef); // Free lua function ref
+    if (!events)
+        return;
+
+    auto& registered = sEluna->m_EventMgr.LuaEvents;
+    if (auto itr = registered.find(events); itr != registered.end())
+        itr->second.erase(this);
+    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, funcRef);
+}
+
+void EventMgr::LuaEvent::DetachFromLua()
+{
+    // The processor still owns the event and will discard it on its next update or shutdown.
+    to_Abort = true;
+    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, funcRef);
+    funcRef = LUA_NOREF;
+    events = nullptr;
 }
 
 bool EventMgr::LuaEvent::Execute(uint64 time, uint32 diff)
