@@ -16,6 +16,10 @@ def body(name):
 production = "\n".join(body(name) for name in ("BotLifeQuestExecutor.cpp", "BotLifeQuestHunt.cpp", "BotLifeQuestTurnIn.cpp", "BotLifeRouteClearance.cpp"))
 for forbidden in ("CompleteQuest(", "KilledMonster", "SetQuestStatus(", "TeleportTo(", "WorldDatabase", "CharacterDatabase", "RemoveActiveQuest(", "ResurrectPlayer(", "BuildPlayerRepop(", "RepopAtGraveyard("):
     assert forbidden not in production, forbidden
+for forbidden in ("AreaExploredOrEventHappens(", "SendQuestUpdateAddCreditSimple(", "QuestObjectiveSatisfy(",
+                  "MarkQuestObjectiveToSave(", "m_questObjectiveStatus", "SetQuestSlotState(", "CompleteQuest(",
+                  "TeleportTo(", "SetQuestStatus("):
+    assert forbidden not in body("BotLifeQuestRun.cpp") + body("BotLifeQuestExecutor.cpp"), forbidden
 assert production.count("bot.RewardQuest(") == 1
 assert "AiPlayerbot.BotLife.QuestRun.Enabled = 0" in (module.parent / "config/botlife.conf.dist").read_text()
 
