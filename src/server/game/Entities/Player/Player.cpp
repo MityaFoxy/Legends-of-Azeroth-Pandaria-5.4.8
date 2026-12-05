@@ -2743,7 +2743,7 @@ bool Player::IsInAreaTrigger(const AreaTriggerEntry *areaTrigger) const
     switch (areaTrigger->ShapeType)
     {
         case 0: // Sphere
-            if (!IsInDist(&areaTriggerPos, areaTrigger->Radius))
+            if (GetDistance(areaTriggerPos.GetPositionX(), areaTriggerPos.GetPositionY(), areaTriggerPos.GetPositionZ()) > areaTrigger->Radius)
                 return false;
             break;
         case 1: // Box
@@ -20248,6 +20248,9 @@ void Player::_LoadQuestObjectiveStatus(PreparedQueryResult result)
                     if (objective.ID == objectiveId)
                     {
                         SetQuestSlotCounter(i, objective.StorageIndex, amount);
+                        if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER && amount &&
+                            objective.StorageIndex >= 0 && objective.StorageIndex < QUEST_OBJECTIVES_COUNT)
+                            SetQuestSlotState(i, uint32(256) << objective.StorageIndex);
                         break;
                     }
                 }
