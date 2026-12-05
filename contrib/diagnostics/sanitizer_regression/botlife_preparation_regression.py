@@ -28,6 +28,7 @@ mocks = r'''
 #include <optional>
 #include <limits>
 #include <string_view>
+#include <tuple>
 using uint8=uint8_t; using uint32=uint32_t; using uint64=uint64_t;
 constexpr float INVALID_HEIGHT=-100000.0f;
 enum { EQUIPMENT_SLOT_START=0, EQUIPMENT_SLOT_HEAD=0, EQUIPMENT_SLOT_NECK=1,
@@ -44,7 +45,8 @@ enum { CREATURE_TYPE_CRITTER=8 };
 enum { EQUIP_ERR_OK, PLAYERSPELL_REMOVED, SPELL_EFFECT_SCHOOL_DAMAGE,
        SPELL_EFFECT_WEAPON_DAMAGE, SPELL_EFFECT_NORMALIZED_WEAPON_DMG,
        SPELL_EFFECT_WEAPON_PERCENT_DAMAGE, SPELL_AURA_PERIODIC_DAMAGE };
-enum { IDLE_MOTION_TYPE, UNIT_NPC_FLAG_REPAIR=1, UNIT_FIELD_NPC_FLAGS=2,
+enum { IDLE_MOTION_TYPE, RANDOM_MOTION_TYPE };
+enum { UNIT_NPC_FLAG_REPAIR=1, UNIT_FIELD_NPC_FLAGS=2,
        UNIT_STAND_STATE_STAND=0, UNIT_STAND_STATE_SIT=1, REACT_PASSIVE=0 };
 enum { CONFIG_CREATURE_FAMILY_ASSISTANCE_RADIUS };
 uint32 clockMs=1;
@@ -83,6 +85,9 @@ struct Spline {
 struct Motion { uint32 type=0; uint32 GetCurrentMovementGeneratorType() const { return type; } };
 struct Creature {
     uint32 guid=1,entry=10,phase=1,level=56,type=1,faction=1; float x=0,y=0,z=0;
+    uint32 defaultMovement=IDLE_MOTION_TYPE;
+    Spline spline; Spline const* movespline=&spline;
+    uint32 GetDefaultMovementType() const { return defaultMovement; }
     bool alive=true,combat=false,evade=false,elite=false,hostile=false,attackable=false,repair=true,aggressive=false,los=true,civilian=false,passive=false;
     bool IsAlive() const { return alive; } bool IsInCombat() const { return combat; }
     bool IsInEvadeMode() const { return evade; } bool isElite() const { return elite; }
@@ -208,8 +213,9 @@ class NativeTravelMovement final : public TravelMovement {
     Player& bot;
 public:
     static inline bool owns=false,valid=true;
+    static inline unsigned validityChecks=0;
     explicit NativeTravelMovement(PlayerbotAI& ai,std::function<bool()> = {}):bot(*ai.GetBot()){}
-    bool IsValid(TravelTarget const&) const override { return valid; }
+    bool IsValid(TravelTarget const&) const override { ++validityChecks; return valid; }
     bool IsBlocked() override { return bot.combat; }
     bool HasArrived(TravelTarget const& t) const override { return std::abs(t.x-bot.x)<3; }
     TravelMoveResult Move(TravelTarget const&) override { owns=true; return TravelMoveResult::Started; }
@@ -230,6 +236,37 @@ struct Scene {
       defeatAreas.clear(); avoidDefeated=false; PathGenerator::rejectContinuation=false; PathGenerator::straight=false; PathGenerator::available=false; PathGenerator::type=PATHFIND_NORMAL; PathGenerator::calls=0; PathGenerator::points.clear(); }
 };
 int main() {
+    // At bot GUID 584 the per-bot hash ranks spawn 1 ahead of spawn 2.
+    // Arrival at the expected coordinate checks the actual native travel target.
+    auto verifyWalkChoice = [](unsigned firstMotion, bool moving, std::optional<unsigned> secondMotion, unsigned expectedSpawn) {
+      Scene s; s.vendor.x=-60;
+      s.vendor.defaultMovement=firstMotion; s.vendor.spline.finalized=!moving;
+      Creature other; other.guid=2; other.x=60;
+      if (secondMotion) { other.defaultMovement=*secondMotion; s.bot.map.creatures[2]=&other; }
+      auto walk=CreateWalkExecutor(60000); walk->Start(s.ai);
+      assert(walk->Update(s.ai,1)==ActivityResult::Running);
+      s.bot.x=s.bot.map.GetCreatureBySpawnId(expectedSpawn)->x;
+      assert(walk->Update(s.ai,1)==ActivityResult::Completed);
+    };
+    verifyWalkChoice(IDLE_MOTION_TYPE,false,IDLE_MOTION_TYPE,1);
+    verifyWalkChoice(RANDOM_MOTION_TYPE,false,IDLE_MOTION_TYPE,2);
+    verifyWalkChoice(RANDOM_MOTION_TYPE,false,std::nullopt,1);
+    verifyWalkChoice(IDLE_MOTION_TYPE,true,IDLE_MOTION_TYPE,2);
+    verifyWalkChoice(IDLE_MOTION_TYPE,true,RANDOM_MOTION_TYPE,2);
+    { Scene s; s.vendor.x=-60;
+      Creature patrol; patrol.guid=2; patrol.x=60; patrol.defaultMovement=RANDOM_MOTION_TYPE;
+      Creature danger; danger.guid=3; danger.x=-40; danger.hostile=danger.attackable=true;
+      s.bot.map.creatures[2]=&patrol; s.bot.map.creatures[3]=&danger;
+      auto walk=CreateWalkExecutor(60000); walk->Start(s.ai);
+      assert(walk->Update(s.ai,1)==ActivityResult::Running);
+      s.bot.x=60; assert(walk->Update(s.ai,1)==ActivityResult::Completed); }
+    { Scene s; Creature crowd[9]; s.bot.map.creatures.clear();
+      for (unsigned i=0; i<9; ++i) {
+        crowd[i].guid=i+1; crowd[i].x=40+i; s.bot.map.creatures[i+1]=&crowd[i];
+      }
+      NativeTravelMovement::valid=false; NativeTravelMovement::validityChecks=0;
+      auto walk=CreateWalkExecutor(60000); walk->Start(s.ai);
+      assert(walk->Update(s.ai,1)==ActivityResult::Failed && NativeTravelMovement::validityChecks==8); }
     { Scene s; s.vendor.x=40; auto walk=CreateWalkExecutor(60000); walk->Start(s.ai);
       assert(walk->HoldsNonCombat()); assert(walk->Update(s.ai,1)==ActivityResult::Running);
       assert(walk->ControlsMovement()); walk->Pause(s.ai); assert(!walk->ControlsMovement());
