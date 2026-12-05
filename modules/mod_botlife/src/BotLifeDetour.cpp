@@ -1,4 +1,5 @@
 #include "BotLifeSafety.h"
+#include "Map.h"
 #include "Player.h"
 #include "Timer.h"
 #include "Log.h"
@@ -8,6 +9,26 @@
 
 namespace BotLife
 {
+namespace
+{
+constexpr float MaxLocalRise = 20.0f;
+
+bool ProjectLocalPoint(Player const& bot, SafetyPoint& point)
+{
+    float const referenceZ = point.z;
+    float ground = INVALID_HEIGHT;
+    bot.UpdateAllowedPositionZ(point.x, point.y, point.z, &ground);
+    if (!(ground > INVALID_HEIGHT))
+    {
+        // A probe seeded at swimming height can start below a rising bank.
+        // Search down from the allowed rise only when this layer had no floor.
+        point.z = referenceZ + MaxLocalRise;
+        bot.UpdateAllowedPositionZ(point.x, point.y, point.z, &ground);
+    }
+    return ground > INVALID_HEIGHT && std::isfinite(point.z);
+}
+}
+
 std::optional<QuestSpawn> QuestSafety::FindDetour(QuestSpawn const& target)
 {
     SafetyPoint const from{_bot.GetPositionX(), _bot.GetPositionY(), _bot.GetPositionZ()};
@@ -75,6 +96,10 @@ std::optional<QuestSpawn> QuestSafety::FindDetour(QuestSpawn const& target)
     _detourPending = _detourStage < 5;
     float const base = std::max(20.0f, threat.radius * 2.0f + 8.0f);
     float const offset = base * (stage == 1 ? 1.5f : stage >= 2 ? 2.0f : 1.0f);
+    // A dense navigation query normally samples half-metre steps and holds 200
+    // points. A distant quest giver is outside the reach of a single such leg.
+    bool const distantNpc = !intended && target.entry && !target.isGameObject && length > 100.0f;
+    constexpr float LocalLeg = 45.0f;
     for (float side : {-1.0f, 1.0f})
     {
         SafetyPoint point{threat.position.x - side * dy / length * offset,
@@ -92,17 +117,49 @@ std::optional<QuestSpawn> QuestSafety::FindDetour(QuestSpawn const& target)
                 SegmentDistanceSquared(threat.position, from, from) + 100)
                 continue;
         }
-        _bot.UpdateAllowedPositionZ(point.x, point.y, point.z);
+        else if (distantNpc)
+        {
+            // Near a shore or a bend the mesh may travel much farther than
+            // the chord to the flank. Approach it in bounded sections.
+            float const flankDistance = std::hypot(point.x - from.x, point.y - from.y);
+            if (flankDistance > LocalLeg)
+                point = {from.x + (point.x - from.x) * LocalLeg / flankDistance,
+                    from.y + (point.y - from.y) * LocalLeg / flankDistance, from.z};
+        }
+        if (distantNpc && stage != 4)
+        {
+            if (!ProjectLocalPoint(_bot, point))
+                continue;
+        }
+        else
+            _bot.UpdateAllowedPositionZ(point.x, point.y, point.z);
         // Local probes only; terrain projection is not itself proof of access.
         if (!std::isfinite(point.x + point.y + point.z) ||
             SegmentDistanceSquared(point, from, from) > 180 * 180 ||
-            std::abs(point.z - from.z) > 20)
+            std::abs(point.z - from.z) > MaxLocalRise)
             continue;
         _target = 0; // The first leg must not pull even the intended quest mob.
         bool const first = SafeNavigationLeg(from, point);
         _target = intended;
-        if (!first || (stage != 4 && !SafeNavigationLeg(point, goal)))
+        if (!first)
             continue;
+        if (stage != 4)
+        {
+            SafetyPoint exit = goal;
+            float const remaining = std::hypot(goal.x - point.x, goal.y - point.y);
+            if (distantNpc && remaining > LocalLeg)
+            {
+                // Verify a complete local path out of the detour. The executor
+                // travels only to the waypoint, then checks the real NPC again.
+                exit = {point.x + (goal.x - point.x) * LocalLeg / remaining,
+                    point.y + (goal.y - point.y) * LocalLeg / remaining, point.z};
+                if (!ProjectLocalPoint(_bot, exit) || std::abs(exit.z - point.z) > MaxLocalRise ||
+                    SegmentDistanceSquared(goal, exit, exit) >= SegmentDistanceSquared(goal, from, from))
+                    continue;
+            }
+            if (!SafeNavigationLeg(point, exit))
+                continue;
+        }
         _detourPending = false;
         TC_LOG_INFO("playerbots.botlife", "BotLife detour guid={} event=planned blocker={} stage={} exploratory={} side={} waypoint=({},{},{}) goal=({},{},{})",
             _bot.GetGUID().GetCounter(), blocker, stage, stage == 4, side, point.x, point.y, point.z, goal.x, goal.y, goal.z);

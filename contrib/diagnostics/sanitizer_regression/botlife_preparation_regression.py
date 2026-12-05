@@ -29,6 +29,7 @@ mocks = r'''
 #include <limits>
 #include <string_view>
 using uint8=uint8_t; using uint32=uint32_t; using uint64=uint64_t;
+constexpr float INVALID_HEIGHT=-100000.0f;
 enum { EQUIPMENT_SLOT_START=0, EQUIPMENT_SLOT_HEAD=0, EQUIPMENT_SLOT_NECK=1,
        EQUIPMENT_SLOT_BODY=3, EQUIPMENT_SLOT_CHEST=4, EQUIPMENT_SLOT_LEGS=6,
        EQUIPMENT_SLOT_HANDS=9, EQUIPMENT_SLOT_MAINHAND=15, EQUIPMENT_SLOT_OFFHAND=16,
@@ -111,8 +112,16 @@ struct World { float assistanceRadius=10; float getFloatConfig(uint32) const { r
 auto* sWorld=&world;
 class Player {
 public:
-    void UpdateAllowedPositionZ(float,float,float&) const {}
-    uint32 level=56,cls=7,spec=263,power=POWER_MANA,phase=1;
+    float bankHeight=0, bankStart=20;
+    void UpdateAllowedPositionZ(float probeX,float,float& probeZ,float* ground=nullptr) const {
+        float floor=probeZ;
+        if (bankHeight && probeX>=bankStart) {
+            floor=probeZ+1.5f>=bankHeight ? bankHeight : INVALID_HEIGHT;
+            if (floor>INVALID_HEIGHT) probeZ=floor;
+        }
+        if (ground) *ground=floor;
+    }
+    uint32 level=56,cls=7,spec=263,power=POWER_MANA,phase=1,guid=584,mapId=1;
     float health=100,mana=100,x=0,y=0,z=0;
     bool sickness=false,sitting=false,combat=false,casting=false,mounted=false,interact=true;
     uint64 money=100; uint32 repairs=0;
@@ -135,7 +144,7 @@ public:
     void SetStandState(uint32 state) { sitting=state==UNIT_STAND_STATE_SIT; }
     Motion* GetMotionMaster() { return &motion; } Map* GetMap() { return &map; }
     float size=0; float GetObjectSize() const { return size; }
-    Guid GetGUID() const { return {584}; } uint32 GetMapId() const { return 1; }
+    Guid GetGUID() const { return {guid}; } uint32 GetMapId() const { return mapId; }
     uint32 GetInstanceId() const { return 0; } uint32 GetPhaseMask() const { return phase; }
     float GetPositionX() const { return x; } float GetPositionY() const { return y; } float GetPositionZ() const { return z; }
     float GetDistance(Creature* npc) const { return std::sqrt((npc->x-x)*(npc->x-x)+(npc->y-y)*(npc->y-y)+(npc->z-z)*(npc->z-z)); }
@@ -176,14 +185,18 @@ struct PathGenerator {
     static inline std::vector<BotLife::SafetyPoint> points;
     static inline bool straight=false;
     static inline bool rejectContinuation=false;
-    PathGenerator(Player*,uint32 nodes) { assert(nodes==4096); }
+    static inline float reach=std::numeric_limits<float>::infinity();
+    bool truncated=false;
+    Player* bot;
+    PathGenerator(Player* player,uint32 nodes) : bot(player) { assert(nodes==4096); }
     void SetUseWaterShortcut(bool enabled) { assert(!enabled); }
     bool CalculatePath(float x,float y,float z,bool a,bool b,bool c,G3D::Vector3 const* origin) {
       assert(!a && !b && !c && origin); ++calls;
-      if(straight) points={{origin->x,origin->y,origin->z},{x,y,z}};
+      truncated=std::hypot(x-origin->x,y-origin->y)>reach;
+      if(straight) points={{origin->x,origin->y,origin->z},{x,y,bot->bankHeight && x>=bot->bankStart ? bot->bankHeight : z}};
       return available && !(rejectContinuation && x==100 && (origin->x!=0 || origin->y!=0)); }
     bool HasNavigationData() const { return available; }
-    int GetPathType() const { return type; }
+    int GetPathType() const { return truncated ? PATHFIND_INCOMPLETE : type; }
     auto const& GetPath() const { return points; }
 };
 namespace BotLife {
@@ -213,6 +226,7 @@ using namespace BotLife;
 struct Scene {
     Player bot; PlayerbotAI ai{&bot}; QuestSafety safety{bot}; QuestPreparation prep{ai,safety}; Creature vendor;
     Scene() { clockMs=1; NativeTravelMovement::owns=false; NativeTravelMovement::valid=true; bot.map.creatures[1]=&vendor;
+      PathGenerator::reach=std::numeric_limits<float>::infinity();
       defeatAreas.clear(); avoidDefeated=false; PathGenerator::rejectContinuation=false; PathGenerator::straight=false; PathGenerator::available=false; PathGenerator::type=PATHFIND_NORMAL; PathGenerator::calls=0; PathGenerator::points.clear(); }
 };
 int main() {
@@ -296,6 +310,57 @@ int main() {
       for(int stage=0;stage<4;++stage) { assert(!s.safety.FindDetour(goal)); clockMs+=5000; }
       auto retreat=s.safety.FindDetour(goal);
       assert(retreat && retreat->x<0 && !s.safety.DetourPending()); }
+    for (float bankStart : {20.0f,55.0f}) for (float height : {12.0f,25.0f}) {
+      Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; s.bot.bankHeight=height; s.bot.bankStart=bankStart;
+      PathGenerator::available=PathGenerator::straight=true; PathGenerator::reach=55;
+      auto waypoint=s.safety.FindDetour({3,10,1,1,810,0,0});
+      assert(bool(waypoint)==(height==12));
+      if (waypoint) assert(waypoint->z==(waypoint->x>=bankStart ? height : 0));
+    }
+    for (bool north : {false,true}) {
+      Scene s; s.bot.guid=north?731:96; s.bot.mapId=north?530:0; s.bot.phase=north?4:8;
+      s.bot.x=520; s.bot.y=-320;
+      float dx=north?0.0f:-1.0f, dy=north?1.0f:0.0f;
+      Creature mob; mob.guid=72; mob.phase=s.bot.phase; mob.hostile=mob.attackable=true;
+      mob.x=s.bot.x+50*dx; mob.y=s.bot.y+50*dy; s.bot.map.creatures[mob.guid]=&mob;
+      QuestSpawn giver{386,947,s.bot.mapId,s.bot.phase,s.bot.x+400*dx,s.bot.y+400*dy,0};
+      PathGenerator::available=PathGenerator::straight=true; PathGenerator::reach=55;
+      assert(!s.safety.CanApproach(giver));
+      auto waypoint=s.safety.FindDetour(giver);
+      assert(waypoint && waypoint->mapId==s.bot.mapId && waypoint->phaseMask==s.bot.phase);
+      float x=waypoint->x-s.bot.x, y=waypoint->y-s.bot.y;
+      assert(x*dx+y*dy>0 && std::abs(y*dx-x*dy)>20 && s.safety.CanApproach(*waypoint));
+    }
+    for (bool object : {false,true}) {
+      Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob;
+      QuestSpawn goal{3,10,1,1,810,0,0}; goal.isGameObject=object;
+      if (!object) s.safety.SetTarget(goal.guid);
+      PathGenerator::available=PathGenerator::straight=true; PathGenerator::reach=55;
+      assert(!s.safety.FindDetour(goal)); // Hunting and object interactions still require the full continuation.
+    }
+    for (bool blockedExit : {false,true}) {
+      Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob;
+      Creature left=mob,right=mob;
+      if (blockedExit) {
+        left.guid=4; left.x=75; left.y=-49; s.bot.map.creatures[4]=&left;
+        right.guid=5; right.x=75; right.y=49; s.bot.map.creatures[5]=&right;
+      }
+      PathGenerator::available=PathGenerator::straight=true; PathGenerator::reach=55;
+      QuestSpawn giver{3,10,1,1,810,0,0};
+      assert(s.safety.CanApproach({0,0,1,1,30,-33,0}));
+      assert(!s.safety.CanApproach(giver));
+      auto waypoint=s.safety.FindDetour(giver);
+      assert(bool(waypoint)==!blockedExit); // An unsafe local exit cannot justify the approach.
+      if (waypoint) {
+        assert(std::hypot(waypoint->x,waypoint->y)<=45.01f);
+        assert(waypoint->x>0 && std::abs(waypoint->y)>20 && s.safety.CanApproach(*waypoint));
+        s.bot.x=waypoint->x; s.bot.y=waypoint->y; clockMs+=500;
+        assert(s.safety.CanApproach(giver)); // Replan at the waypoint with the real destination.
+      }
+    }
     { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
       s.bot.map.creatures[2]=&mob; QuestSpawn goal{3,10,1,1,100,0,0};
       PathGenerator::available=PathGenerator::straight=true;
