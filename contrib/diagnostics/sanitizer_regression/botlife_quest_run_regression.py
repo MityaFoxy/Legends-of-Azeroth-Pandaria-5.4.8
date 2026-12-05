@@ -64,7 +64,7 @@ struct DamageStats {
     }
 };
 struct Motion { uint32 type=0; uint32 GetCurrentMovementGeneratorType() const { return type; } };
-struct Spline { bool done=true; bool Finalized() const { return done; } };
+struct Spline { uint32 id=1; uint32 GetId() const { return id; } bool done=true; bool Finalized() const { return done; } };
 enum QuestStatus { QUEST_STATUS_NONE, QUEST_STATUS_INCOMPLETE, QUEST_STATUS_COMPLETE, QUEST_STATUS_FAILED, QUEST_STATUS_REWARDED };
 struct Quest {
     bool party=false; uint32 choices=0,package=0;
@@ -73,6 +73,8 @@ struct Quest {
     uint32 GetQuestPackageID() const { return package; }
 };
 struct Manager {
+    std::set<uint32> quests{42};
+    auto const* GetQuestsForAreaTrigger(uint32 id) const { return id==7 ? &quests : nullptr; }
     Quest quest; bool missing=false,broken=false;
     Quest const* GetQuestTemplate(uint32) { return missing ? nullptr : &quest; }
     bool IsBrokenQuest(uint32) { return broken; }
@@ -118,7 +120,8 @@ struct GameObject : WorldObject {
     float GetPositionZ() const override { return z; }
     bool IsAtInteractDistance(Player*) const { return near; }
 };
-struct Guid { uint32 value=0; uint32 GetCounter() const { return value; } };
+enum class HighGuid { Player };
+struct Guid { template<HighGuid> static Guid Create(uint32 id) { return {id}; } uint32 value=0; uint32 GetCounter() const { return value; } };
 using ObjectGuid=Guid;
 struct Map {
     std::unordered_map<uint32,Creature*> creatures;
@@ -149,9 +152,19 @@ struct Creature : WorldObject, DamageStats {
     bool hasInvolvedQuest(uint32) const override { return involved; } bool hasQuest(uint32) const { return offers; }
     float GetPositionX() const override { return x; } float GetPositionY() const override { return y; } float GetPositionZ() const override { return z; }
 };
-struct TestAreas { int const* LookupEntry(uint32) const { return &area; } int area = 1; } sAreaTriggerStore;
+struct TestArea { uint32 ContinentID = 1; };
+struct TestAreas { TestArea area; TestArea const* LookupEntry(uint32) const { return &area; } } sAreaTriggerStore;
+struct TestSession { bool bot=true, logout=false; bool IsBot() const { return bot; } bool isLogingOut() const { return logout; } };
 struct Player : DamageStats {
-    bool IsInAreaTrigger(int const*) const { return false; }
+    bool inside=false, teleport=false;
+    TestSession session;
+    TestSession* GetSession() { return &session; }
+    bool IsInAreaTrigger(TestArea const*) const { return inside; }
+    bool IsAlive() const { return health>0; }
+    bool IsBeingTeleported() const { return teleport; }
+    bool IsInFlight() const { return false; }
+    bool GetTransport() const { return false; }
+    bool GetVehicle() const { return false; }
     uint32 guid=6;
     Map map;
     Motion motion; Spline spline; Spline* movespline=&spline;
@@ -219,9 +232,21 @@ struct MockContext {
 struct PlayerbotAI {
     Player* bot; uint32 state=0,attacks=0;
     MockContext context;
+    bool HasRealPlayerMaster() const { return false; }
+    bool IsRealPlayer() const { return false; }
     void ChangeEngine(uint32 s) { state=s; }
     Player* GetBot() { return bot; } uint32 GetState() const { return state; }
 };
+PlayerbotAI* connectedAI=nullptr;
+namespace ObjectAccessor {
+    Player* FindConnectedPlayer(Guid guid) { return connectedAI && guid.value==connectedAI->bot->guid ? connectedAI->bot : nullptr; }
+}
+PlayerbotAI* GET_PLAYERBOT_AI(Player*) { return connectedAI; }
+uint32 areaEvents=0;
+void ProcessPlayerAreaTrigger(Player* bot, uint32 id, bool entered) {
+    assert(bot->inside && entered && id==7);
+    ++areaEvents;
+}
 class AttackAction {
 protected:
     PlayerbotAI* botAI; Player* bot; MockContext* context;
@@ -234,6 +259,7 @@ bool ProvisionMissingEquipment(PlayerbotAI&, char const*&) { return true; }
 bool allowed=true;
 std::set<uint32> eligible{6};
 bool IsOnlyEligibleBot(uint32 guid) { return allowed && guid==6; }
+bool IsEnabled() { return true; }
 bool IsEligibleBot(uint32 guid) { return allowed && eligible.count(guid); }
 uint32 EligibleBotCount() { return allowed ? eligible.size() : 0; }
 char const* ToString(InterruptReason) { return "cancelled"; }
@@ -355,6 +381,37 @@ struct Scene {
     ActivityResult tick(uint32 elapsed=1) { clockMs+=elapsed; return run->Update(ai,elapsed); }
 };
 int main() {
+    {
+        Scene s;
+        connectedAI=&s.ai;
+        exploreRun=ExploreRun{6,42,7,std::nullopt};
+        s.bot.inside=true;
+        ObserveQuestRunExplore(); // Login inside.
+        assert(areaEvents==0);
+        s.bot.inside=false;
+        s.bot.spline.done=false;
+        ObserveQuestRunExplore();
+        ++s.bot.spline.id;
+        s.bot.inside=true;
+        ObserveQuestRunExplore(); // Replacement movement.
+        assert(areaEvents==0);
+        s.bot.inside=false;
+        ObserveQuestRunExplore();
+        s.bot.inside=true;
+        ObserveQuestRunExplore();
+        ObserveQuestRunExplore();
+        assert(areaEvents==1); // Exactly one native event for an observed crossing.
+        s.bot.inside=false;
+        ObserveQuestRunExplore();
+        s.bot.teleport=true;
+        ObserveQuestRunExplore();
+        s.bot.teleport=false;
+        s.bot.inside=true;
+        ObserveQuestRunExplore();
+        assert(areaEvents==1);
+        connectedAI=nullptr;
+        exploreRun.reset();
+    }
     { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
       assert(clear.Start(11)); assert(clear.Update(1)==ClearanceResult::Running && s.ai.attacks==1);
       clockMs+=29999; assert(clear.Update(1)==ClearanceResult::Running && s.bot.victim);
