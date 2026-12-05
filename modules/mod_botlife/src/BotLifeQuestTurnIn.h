@@ -3,12 +3,12 @@
 
 #include "BotLifeQuestPlan.h"
 class Player;
-class GameObject;
+class WorldObject;
 
 namespace BotLife
 {
 char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data);
-GameObject* FindReachableQuestEnder(Player& bot, uint32_t questId, QuestSpawn const& ender);
+WorldObject* FindReachableQuestEnder(Player& bot, uint32_t questId, QuestSpawn const& ender, char const*& reason);
 bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& ender, char const*& reason);
 }
 #endif
