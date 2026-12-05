@@ -103,6 +103,7 @@
 #include "PoolMgr.h"
 #include "Vignette.h"
 #include "LootLockoutMap.h"
+#include <limits>
 
 #define ZONE_UPDATE_INTERVAL (1*IN_MILLISECONDS)
 
@@ -18394,6 +18395,14 @@ void Player::SendQuestUpdateAddCredit(Quest const* quest, QuestObjective const* 
         SetQuestSlotCounter(logSlot, objective->StorageIndex, GetQuestSlotCounter(logSlot, objective->StorageIndex) + addCount);
 }
 
+static void SetExploreObjectiveBit(Player& player, uint16 slot, int8 storageIndex)
+{
+    // The low eight bits hold quest state. The remaining bits correspond to the counter slots.
+    static_assert(MAX_QUEST_COUNTS <= std::numeric_limits<uint32>::digits - 8);
+    if (storageIndex >= 0 && storageIndex < MAX_QUEST_COUNTS)
+        player.SetQuestSlotState(slot, uint32(0x100) << storageIndex);
+}
+
 void Player::SendQuestUpdateAddCreditSimple(Quest const* quest, QuestObjective const* objective)
 {
     WorldPacket data(SMSG_QUESTUPDATE_ADD_CREDIT_SIMPLE, 4 + 4 + 1);
@@ -18406,7 +18415,7 @@ void Player::SendQuestUpdateAddCreditSimple(Quest const* quest, QuestObjective c
 
     uint16 logSlot = FindQuestSlot(quest->GetQuestId());
     if (logSlot < MAX_QUEST_LOG_SIZE)
-        SetQuestSlotState(logSlot, 256 << objective->StorageIndex);
+        SetExploreObjectiveBit(*this, logSlot, objective->StorageIndex);
 }
 
 void Player::SendQuestUpdateAddPlayer(Quest const* quest, QuestObjective const* objective, uint16 oldCount, uint16 addCount)
@@ -20248,9 +20257,8 @@ void Player::_LoadQuestObjectiveStatus(PreparedQueryResult result)
                     if (objective.ID == objectiveId)
                     {
                         SetQuestSlotCounter(i, objective.StorageIndex, amount);
-                        if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER && amount &&
-                            objective.StorageIndex >= 0 && objective.StorageIndex < QUEST_OBJECTIVES_COUNT)
-                            SetQuestSlotState(i, uint32(256) << objective.StorageIndex);
+                        if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER && amount)
+                            SetExploreObjectiveBit(*this, i, objective.StorageIndex);
                         break;
                     }
                 }
