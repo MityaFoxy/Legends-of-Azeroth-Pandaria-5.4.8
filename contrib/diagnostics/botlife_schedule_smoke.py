@@ -56,6 +56,28 @@ def observe_logs(reader, logs, observer):
         observer.inspect_execution(line)
 
 
+def read_database(connection, query):
+    host, port, user, password, database = connection
+    result = subprocess.run(["mysql", "--connect-timeout=5", "-h", host, "-P", port, "-u", user, "-N", "-B",
+                             database, "-e", query], env=dict(os.environ, MYSQL_PWD=password),
+                            capture_output=True, text=True, timeout=15)
+    if result.returncode:
+        raise RuntimeError(f"Read-only query failed on {database}")
+    return result.stdout.strip()
+
+
+def verify_quest_world(connection):
+    migration = "2026_12_01_00_remove_invalid_mop_aura_refs.sql"
+    invalid = "auras REGEXP '(^|[[:space:]])(421175|421177)([[:space:]]|$)'"
+    counts = read_database(connection, f"SELECT (SELECT COUNT(*) FROM creature_addon WHERE {invalid}), "
+                                       f"(SELECT COUNT(*) FROM creature_template_addon WHERE {invalid})")
+    creature, template = map(int, counts.split("\t"))
+    if creature or template:
+        raise RuntimeError(f"{connection[-1]} still contains auras covered by {migration} "
+                           f"(creature_addon={creature}, creature_template_addon={template})")
+    return dict(database=connection[-1], migration=migration, creature_addon=creature, creature_template_addon=template)
+
+
 def verify_candidate_roster(text, guids, quest_ids):
     lines = text.splitlines()
     if not lines or lines[0].split("\t")[:7] != ["distance", "guid", "name", "class", "level", "map", "quest"]:
@@ -103,17 +125,10 @@ def main():
     if (connections["CharacterDatabaseInfo"][-1] != args.expected_character_db or
             any("_test_" not in value[-1] for value in connections.values())):
         raise RuntimeError("Require explicitly matching isolated test databases")
-    host, port, user, password, database = connections["CharacterDatabaseInfo"]
-
-    def sql(query):
-        result = subprocess.run(["mysql", "-h", host, "-P", port, "-u", user, "-N", "-B", database, "-e", query],
-                                env=dict(os.environ, MYSQL_PWD=password), capture_output=True, text=True, timeout=15)
-        if result.returncode:
-            raise RuntimeError("Read-only character query failed (credentials omitted)")
-        return result.stdout.strip()
+    characters = connections["CharacterDatabaseInfo"]
 
     def online():
-        return set(map(int, sql("SELECT guid FROM characters WHERE online=1").split()))
+        return set(map(int, read_database(characters, "SELECT guid FROM characters WHERE online=1").split()))
 
     events = (args.run / "events.jsonl").open("a", buffering=1)
 
@@ -156,11 +171,14 @@ def main():
             if probe.connect_ex(("127.0.0.1", 8097)) == 0:
                 raise RuntimeError("Test port 8097 is occupied")
         ids = ",".join(map(str, guids))
-        before = sql(f"SELECT guid,name,level,map,position_x,position_y,position_z FROM characters WHERE guid IN ({ids}) ORDER BY guid")
+        before = read_database(characters, f"SELECT guid,name,level,map,position_x,position_y,position_z "
+                                           f"FROM characters WHERE guid IN ({ids}) ORDER BY guid")
         if len(before.splitlines()) != len(guids):
             raise RuntimeError("Missing configured test characters")
         candidates = None
+        world_check = None
         if args.profile == "quest-life":
+            world_check = verify_quest_world(connections["WorldDatabaseInfo"])
             candidate_args = [sys.executable, str(source / "contrib/diagnostics/botlife_quest_candidates.py"),
                               "--config", str(args.config_dir / "worldserver.conf")]
             for guid in guids:
@@ -176,7 +194,8 @@ def main():
         shutil.copy2(Path(__file__).resolve(), args.run / "controller.py")
         shutil.copy2(source / "contrib/diagnostics/botlife_schedule_observer.py", args.run / "observer.py")
         write_json(args.run / "manifest.json", dict(time=stamp(), guids=guids, seconds=args.seconds,
-                   character_database=database, world_database=connections["WorldDatabaseInfo"][-1],
+                   character_database=characters[-1], world_database=connections["WorldDatabaseInfo"][-1],
+                   world_preflight=world_check,
                    initial=before, quest_id=quest_ids[0] if len(quest_ids) == 1 else None,
                    quest_ids=quest_ids, profile_name=args.profile, cooldown_seconds=cooldown_ms / 1000,
                    candidate_matches=candidates,

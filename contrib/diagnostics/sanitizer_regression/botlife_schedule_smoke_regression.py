@@ -6,15 +6,27 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(sys.argv.pop(1)) / "contrib/diagnostics"))
 from botlife_schedule_observer import ScheduleObserver
 from botlife_quest_candidates import shortlist
 from botlife_sanitizer_soak import ConsoleEvents
-from botlife_schedule_smoke import observe_logs, parse_quest_ids, profile_settings, verify_candidate_roster
+from botlife_schedule_smoke import observe_logs, parse_quest_ids, profile_settings, verify_candidate_roster, verify_quest_world
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_world_aura_postcondition(self):
+        connection = ["host", "3306", "world_reader", "test", "actual_test_world"]
+        for response in ("3\t0", "0\t2", "3\t2", "0\t0"):
+            with self.subTest(response=response), patch("botlife_schedule_smoke.read_database", return_value=response) as read:
+                if response == "0\t0":
+                    self.assertEqual(verify_quest_world(connection)["database"], connection[-1])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "actual_test_world.*remove_invalid_mop_aura_refs"):
+                        verify_quest_world(connection)
+                self.assertEqual(read.call_args.args[0], connection)
+
     def setUp(self):
         self.observer = ScheduleObserver([1138])
         self.observer.begin(self.when(0))
