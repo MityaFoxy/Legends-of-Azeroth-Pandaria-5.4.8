@@ -39,6 +39,9 @@ set_tests_properties(quest_reward_currency_regression PROPERTIES ENVIRONMENT "UB
 add_test(NAME quest_reward_callbacks_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/quest_reward_callbacks_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
 set_tests_properties(quest_reward_callbacks_regression PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1:detect_leaks=1")
+add_test(NAME eluna_timer_cleanup_regression COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/eluna_timer_cleanup_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
+set_tests_properties(eluna_timer_cleanup_regression PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1:detect_leaks=1")
 add_test(NAME quest_accept_dispatch_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/quest_accept_dispatch_regression.py ${LOA_SOURCE_DIR})
 add_test(NAME action_execution_trace_regression COMMAND ${Python3_EXECUTABLE}
