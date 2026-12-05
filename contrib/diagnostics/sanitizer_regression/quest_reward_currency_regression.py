@@ -25,7 +25,14 @@ program = r'''
 #include <string>
 using uint8 = uint8_t; using uint32 = uint32_t;
 constexpr uint32 QUEST_REWARD_CURRENCY_COUNT = 4, CURRENCY_FLAG_HIGH_PRECISION = 1, CURRENCY_PRECISION = 100;
-struct Quest { std::array<uint32, 4> RewardCurrencyId{}, RewardCurrencyCount{}; };
+struct Quest {
+    std::array<uint32, 4> RewardCurrencyId{}, RewardCurrencyCount{};
+    uint32 GetRewMailTemplateId() const { return 0; }
+};
+struct Object {};
+struct QuestGiverReference { explicit QuestGiverReference(Object*) {} };
+enum MailMessageType { MAIL_NORMAL };
+struct MailSender { explicit MailSender(Object*) {} MailSender(MailMessageType, uint32) {} };
 struct CurrencyTypesEntry { uint32 ID; uint32 Flags; };
 struct Store {
     CurrencyTypesEntry normal{1, 0}, precise{2, CURRENCY_FLAG_HIGH_PRECISION};
@@ -39,6 +46,7 @@ struct Player {
     bool eligible(Quest const* quest) { @ELIGIBILITY@ return true; }
     void ModifyCurrency(uint32, uint32 value) { currency += value; }
     void reward(Quest const* quest) {
+        Object* questGiver = nullptr;
         @REWARD@
         // Representative operations preceding the real currency loop.
         ++teleport; ++removed; ++items;

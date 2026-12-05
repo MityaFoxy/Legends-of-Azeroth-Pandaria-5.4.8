@@ -841,7 +841,7 @@ bool ScriptMgr::OnQuestReward(Player* player, Creature* creature, Quest const* q
     ASSERT(creature);
     ASSERT(quest);
 #ifdef ELUNA
-    if (sHookMgr->OnQuestReward(player, creature, quest))
+    if (sHookMgr->OnQuestReward(player, creature, quest, opt))
     {
         player->PlayerTalkClass->ClearMenus();
         return true;
@@ -976,8 +976,11 @@ bool ScriptMgr::OnQuestReward(Player* player, GameObject* go, Quest const* quest
     ASSERT(go);
     ASSERT(quest);
 #ifdef ELUNA
-    if (sHookMgr->OnQuestReward(player, go, quest))
+    if (sHookMgr->OnQuestReward(player, go, quest, opt))
+    {
+        player->PlayerTalkClass->ClearMenus();
         return true;
+    }
 #endif
 
     GET_SCRIPT_RET(GameObjectScript, go->GetScriptId(), tmpscript, false);

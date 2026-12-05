@@ -69,6 +69,7 @@
 #include "Pet.h"
 #include "QueryHolder.h"
 #include "QuestDef.h"
+#include "QuestGiverReference.h"
 #include "QuestPackets.h"
 #include "Random.h"
 #include "Realm.h"
@@ -16342,6 +16343,7 @@ bool Player::CanRewardQuest(Quest const* quest, uint32 rewardId, bool msg)
 
 void Player::AddQuestAndCheckCompletion(Quest const* quest, Object* questGiver)
 {
+    QuestGiverReference const giver(questGiver);
     AddQuest(quest, questGiver);
 
     bool brokenQuest = sObjectMgr->IsBrokenQuest(quest->GetQuestId());
@@ -16349,28 +16351,12 @@ void Player::AddQuestAndCheckCompletion(Quest const* quest, Object* questGiver)
     if (CanCompleteQuest(quest->GetQuestId()) || brokenQuest)
         CompleteQuest(quest->GetQuestId(), brokenQuest, false);
 
-    if (!questGiver)
-        return;
-
-    switch (questGiver->GetTypeId())
+    if (Object* current = giver.Resolve(*this))
     {
-        case TYPEID_UNIT:
-            sScriptMgr->OnQuestAccept(this, (questGiver->ToCreature()), quest);
-            questGiver->ToCreature()->AI()->OnQuestAccept(this, quest);
-            break;
-        case TYPEID_ITEM:
-        case TYPEID_CONTAINER:
-        {
-            Item* item = (Item*)questGiver;
-            sScriptMgr->OnQuestAccept(this, item, quest);
-            break;
-        }
-        case TYPEID_GAMEOBJECT:
-            sScriptMgr->OnQuestAccept(this, questGiver->ToGameObject(), quest);
-            questGiver->ToGameObject()->AI()->OnQuestAccept(this, quest);
-            break;
-        default:
-            break;
+        if (Creature* creature = current->ToCreature())
+            creature->AI()->OnQuestAccept(this, quest);
+        else if (GameObject* go = current->ToGameObject())
+            go->AI()->OnQuestAccept(this, quest);
     }
 }
 
@@ -16380,6 +16366,11 @@ void Player::AddQuest(Quest const* quest, Object* questGiver)
 
     if (logSlot >= MAX_QUEST_LOG_SIZE) // Player does not have any free slot in the quest log
         return;
+
+    QuestGiverReference const giver(questGiver);
+    uint32 timeLimit = quest->GetLimitTime();
+    if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_TIMED) && questGiver && questGiver->IsPlayer())
+        timeLimit = questGiver->ToPlayer()->getQuestStatusMap()[quest->GetQuestId()].Timer / IN_MILLISECONDS;
 
     uint32 questId = quest->GetQuestId();
 
@@ -16416,15 +16407,9 @@ void Player::AddQuest(Quest const* quest, Object* questGiver)
     uint32 qtime = 0;
     if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_TIMED))
     {
-        uint32 limittime = quest->GetLimitTime();
-
-        // shared timed quest
-        if (questGiver && questGiver->GetTypeId() == TYPEID_PLAYER)
-            limittime = questGiver->ToPlayer()->getQuestStatusMap()[questId].Timer / IN_MILLISECONDS;
-
         AddTimedQuest(questId);
-        questStatusData.Timer = limittime * IN_MILLISECONDS;
-        qtime = static_cast<uint32>(time(NULL)) + limittime;
+        questStatusData.Timer = timeLimit * IN_MILLISECONDS;
+        qtime = static_cast<uint32>(time(NULL)) + timeLimit;
     }
     else
         questStatusData.Timer = 0;
@@ -16443,7 +16428,9 @@ void Player::AddQuest(Quest const* quest, Object* questGiver)
 
     UpdatePhasing();
 
-    if (questGiver) // script managment for every quest
+    // Both packet accepts and automatic chain accepts dispatch the script here.
+    questGiver = giver.Resolve(*this);
+    if (questGiver)
     {
         switch (questGiver->GetTypeId())
         {
@@ -16614,6 +16601,10 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     if (!HasValidQuestRewardCurrencies(quest))
         return;
 
+    QuestGiverReference const giver(questGiver);
+    // Pickups and reward spells can remove the sender before the mail is written.
+    MailSender const sender = quest->GetRewMailTemplateId() && questGiver ? MailSender(questGiver) : MailSender(MAIL_NORMAL, 0);
+
     //this THING should be here to protect code from quest, which cast on player far teleport as a reward
     //should work fine, cause far teleport will be executed in Player::Update()
     SetCanDelayTeleport(true);
@@ -16783,7 +16774,7 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     {
         /// @todo Poor design of mail system
         CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
-        MailDraft(mail_template_id).SendMailTo(trans, this, questGiver, MAIL_CHECK_MASK_HAS_BODY, quest->GetRewMailDelaySecs());
+        MailDraft(mail_template_id).SendMailTo(trans, this, sender, MAIL_CHECK_MASK_HAS_BODY, quest->GetRewMailDelaySecs());
         CharacterDatabase.CommitTransaction(trans);
     }
 
@@ -16855,29 +16846,6 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     //lets remove flag for delayed teleports
     SetCanDelayTeleport(false);
 
-    if (questGiver && questGiver->IsWorldObject())
-    {
-        //For AutoSubmition was added plr case there as it almost same exclute AI script cases.
-        // Send next quest
-        if (Quest const* nextQuest = GetNextQuest(questGiver, quest))
-        {
-            // Only send the quest to the player if the conditions are met
-            if (CanTakeQuest(nextQuest, false))
-            {
-                if (nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true))
-                    AddQuestAndCheckCompletion(nextQuest, questGiver);
-
-                PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, questGiver->GetGUID(), true, false);
-            }
-        }
-
-        PlayerTalkClass->ClearMenus();
-        if (Creature* creatureQGiver = questGiver->ToCreature())
-            creatureQGiver->AI()->OnQuestReward(this, quest, reward);
-        else if (GameObject* goQGiver = questGiver->ToGameObject())
-            goQGiver->AI()->OnQuestReward(this, quest, reward);
-    }
-
     sScriptMgr->OnQuestStatusChange(this, quest, oldStatus, QUEST_STATUS_REWARDED);
     sScriptMgr->OnPlayerQuestRewarded(this, quest);
 
@@ -16885,6 +16853,41 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
 
     SetSaveTimer(1);
 
+    WorldObject* current = Object::ToWorldObject(giver.Resolve(*this));
+    if (!current)
+        return;
+
+    // A handled reward owns the remaining dialogue and AI effects.
+    if (Creature* creature = current->ToCreature())
+    {
+        if (sScriptMgr->OnQuestReward(this, creature, quest, reward))
+            return;
+    }
+    else if (GameObject* go = current->ToGameObject())
+    {
+        if (sScriptMgr->OnQuestReward(this, go, quest, reward))
+            return;
+    }
+
+    current = Object::ToWorldObject(giver.Resolve(*this));
+    if (!current)
+        return;
+    if (Quest const* nextQuest = GetNextQuest(current, quest); nextQuest && CanTakeQuest(nextQuest, false))
+    {
+        if (nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true))
+            AddQuestAndCheckCompletion(nextQuest, current);
+        if (Object* nextGiver = giver.Resolve(*this))
+            PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, nextGiver->GetGUID(), true, false);
+    }
+
+    PlayerTalkClass->ClearMenus();
+    if (Object* aiGiver = giver.Resolve(*this))
+    {
+        if (Creature* creature = aiGiver->ToCreature())
+            creature->AI()->OnQuestReward(this, quest, reward);
+        else if (GameObject* go = aiGiver->ToGameObject())
+            go->AI()->OnQuestReward(this, quest, reward);
+    }
 }
 
 void Player::FailQuest(uint32 questId)

@@ -25,6 +25,7 @@
 #include "Player.h"
 #include "GossipDef.h"
 #include "QuestDef.h"
+#include "QuestGiverReference.h"
 #include "QuestPools.h"
 #include "ObjectAccessor.h"
 #include "Group.h"
@@ -111,10 +112,10 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
     TC_LOG_DEBUG("network", "WORLD: Received CMSG_QUESTGIVER_ACCEPT_QUEST npc = {}, quest = {}, startCheat = {}", packet.Guid.GetCounter(), packet.QuestId, packet.StartCheat);
 
     Quest const* quest = sObjectMgr->GetQuestTemplate(packet.QuestId);
-    Quest const* prevQuestInChain = sObjectMgr->GetQuestTemplate(quest->GetPrevQuestId());
     if (!quest)
         return;
 
+    Quest const* prevQuestInChain = sObjectMgr->GetQuestTemplate(quest->GetPrevQuestId());
     Object* object;
     if (!packet.Guid.IsPlayer())
         object = ObjectAccessor::GetObjectByTypeMask(*_player, packet.Guid, TYPEMASK_UNIT | TYPEMASK_GAMEOBJECT | TYPEMASK_ITEM);
@@ -196,6 +197,7 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
 
         if (_player->CanAddQuest(quest, true))
         {
+            QuestGiverReference const giver(object);
             _player->AddQuest(quest, object);
 
             if (quest->HasFlag(QUEST_FLAGS_PARTY_ACCEPT))
@@ -227,19 +229,16 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
             if (_player->CanCompleteQuest(packet.QuestId) || brokenQuest)
                 _player->CompleteQuest(packet.QuestId, brokenQuest, false);
 
-            switch (object->GetTypeId())
+            object = giver.Resolve(*_player);
+            switch (object ? object->GetTypeId() : TYPEID_OBJECT)
             {
                 case TYPEID_UNIT:
-                    // Run both the script-class hook and the creature AI hook. Some older
-                    // escort and starting-zone scripts only implement the ScriptMgr hook.
-                    sScriptMgr->OnQuestAccept(_player, object->ToCreature(), quest);
                     object->ToCreature()->AI()->OnQuestAccept(_player, quest);
                     break;
                 case TYPEID_ITEM:
                 case TYPEID_CONTAINER:
                 {
                     Item* item = (Item*)object;
-                    sScriptMgr->OnQuestAccept(_player, item, quest);
 
                     // destroy not required for quest finish quest starting item
                     bool destroyItem = true;
@@ -280,7 +279,6 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
                     break;
                 }
                 case TYPEID_GAMEOBJECT:
-                    sScriptMgr->OnQuestAccept(_player, object->ToGameObject(), quest);
                     object->ToGameObject()->AI()->OnQuestAccept(_player, quest);
                     break;
                 default:
