@@ -111,9 +111,10 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
     TC_LOG_DEBUG("network", "WORLD: Received CMSG_QUESTGIVER_ACCEPT_QUEST npc = {}, quest = {}, startCheat = {}", packet.Guid.GetCounter(), packet.QuestId, packet.StartCheat);
 
     Quest const* quest = sObjectMgr->GetQuestTemplate(packet.QuestId);
-    Quest const* prevQuestInChain = sObjectMgr->GetQuestTemplate(quest->GetPrevQuestId());
     if (!quest)
         return;
+
+    Quest const* prevQuestInChain = sObjectMgr->GetQuestTemplate(quest->GetPrevQuestId());
 
     Object* object;
     if (!packet.Guid.IsPlayer())
@@ -175,6 +176,62 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
         return;
     }
 
+    uint32 const questGiverTypeId = object->GetTypeId();
+    ObjectGuid const questGiverGuid = object->GetGUID();
+    uint32 questGiverTypeMask = 0;
+    uint32 questGiverMapId = 0;
+    uint32 questGiverInstanceId = 0;
+    bool const questGiverIsWorldObject = object->IsWorldObject();
+    if (questGiverIsWorldObject)
+    {
+        WorldObject const* worldObject = object->ToWorldObject();
+        questGiverMapId = worldObject->GetMapId();
+        questGiverInstanceId = worldObject->GetInstanceId();
+        switch (questGiverTypeId)
+        {
+            case TYPEID_UNIT: questGiverTypeMask = TYPEMASK_UNIT; break;
+            case TYPEID_GAMEOBJECT: questGiverTypeMask = TYPEMASK_GAMEOBJECT; break;
+            case TYPEID_PLAYER: questGiverTypeMask = TYPEMASK_PLAYER; break;
+            default: break;
+        }
+    }
+    else if (questGiverTypeId == TYPEID_ITEM || questGiverTypeId == TYPEID_CONTAINER)
+        questGiverTypeMask = TYPEMASK_ITEM;
+
+    auto resolveQuestGiver = [&]() -> Object*
+    {
+        if (!questGiverTypeMask)
+            return nullptr;
+
+        if (questGiverIsWorldObject)
+        {
+            if (!_player->IsInWorld() || _player->GetMapId() != questGiverMapId ||
+                _player->GetInstanceId() != questGiverInstanceId)
+                return nullptr;
+
+            Object* resolved = ObjectAccessor::GetObjectByTypeMask(*_player, questGiverGuid, questGiverTypeMask);
+            if (!resolved || resolved->GetTypeId() != questGiverTypeId || !resolved->IsWorldObject() ||
+                resolved->IsDestroyedObject())
+                return nullptr;
+
+            WorldObject* worldObject = resolved->ToWorldObject();
+            if (!worldObject || !worldObject->IsInWorld() || worldObject->GetMap() != _player->GetMap() ||
+                worldObject->GetMapId() != questGiverMapId || worldObject->GetInstanceId() != questGiverInstanceId)
+                return nullptr;
+
+            return resolved;
+        }
+
+        if (questGiverTypeId == TYPEID_ITEM || questGiverTypeId == TYPEID_CONTAINER)
+        {
+            Item* item = _player->GetItemByGuid(questGiverGuid);
+            if (item && item->GetTypeId() == questGiverTypeId && !item->IsDestroyedObject())
+                return item;
+        }
+
+        return nullptr;
+    };
+
     if (quest)
     {
         // prevent cheating
@@ -227,19 +284,32 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
             if (_player->CanCompleteQuest(packet.QuestId) || brokenQuest)
                 _player->CompleteQuest(packet.QuestId, brokenQuest, false);
 
-            switch (object->GetTypeId())
+            Object* liveQuestGiver = resolveQuestGiver();
+            switch (questGiverTypeId)
             {
                 case TYPEID_UNIT:
                     // Run both the script-class hook and the creature AI hook. Some older
                     // escort and starting-zone scripts only implement the ScriptMgr hook.
-                    sScriptMgr->OnQuestAccept(_player, object->ToCreature(), quest);
-                    object->ToCreature()->AI()->OnQuestAccept(_player, quest);
+                    if (Creature* creature = liveQuestGiver ? liveQuestGiver->ToCreature() : nullptr)
+                    {
+                        sScriptMgr->OnQuestAccept(_player, creature, quest);
+                        liveQuestGiver = resolveQuestGiver();
+                        if (Creature* currentCreature = liveQuestGiver ? liveQuestGiver->ToCreature() : nullptr)
+                            currentCreature->AI()->OnQuestAccept(_player, quest);
+                    }
                     break;
                 case TYPEID_ITEM:
                 case TYPEID_CONTAINER:
                 {
-                    Item* item = (Item*)object;
+                    Item* item = liveQuestGiver ? static_cast<Item*>(liveQuestGiver) : nullptr;
+                    if (!item)
+                        break;
+
                     sScriptMgr->OnQuestAccept(_player, item, quest);
+                    liveQuestGiver = resolveQuestGiver();
+                    item = liveQuestGiver ? static_cast<Item*>(liveQuestGiver) : nullptr;
+                    if (!item)
+                        break;
 
                     // destroy not required for quest finish quest starting item
                     bool destroyItem = true;
@@ -280,8 +350,13 @@ void WorldSession::HandleQuestgiverAcceptQuestOpcode(WorldPackets::Quest::QuestG
                     break;
                 }
                 case TYPEID_GAMEOBJECT:
-                    sScriptMgr->OnQuestAccept(_player, object->ToGameObject(), quest);
-                    object->ToGameObject()->AI()->OnQuestAccept(_player, quest);
+                    if (GameObject* gameObject = liveQuestGiver ? liveQuestGiver->ToGameObject() : nullptr)
+                    {
+                        sScriptMgr->OnQuestAccept(_player, gameObject, quest);
+                        liveQuestGiver = resolveQuestGiver();
+                        if (GameObject* currentGameObject = liveQuestGiver ? liveQuestGiver->ToGameObject() : nullptr)
+                            currentGameObject->AI()->OnQuestAccept(_player, quest);
+                    }
                     break;
                 default:
                     break;

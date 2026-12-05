@@ -16330,6 +16330,67 @@ bool Player::CanRewardQuest(Quest const* quest, uint32 rewardId, bool msg)
 
 void Player::AddQuestAndCheckCompletion(Quest const* quest, Object* questGiver)
 {
+    bool const hasQuestGiver = questGiver != nullptr;
+    uint32 const questGiverTypeId = questGiver ? questGiver->GetTypeId() : TYPEID_OBJECT;
+    ObjectGuid questGiverGuid;
+    uint32 questGiverTypeMask = 0;
+    uint32 questGiverMapId = 0;
+    uint32 questGiverInstanceId = 0;
+    bool const questGiverIsWorldObject = questGiver && questGiver->IsWorldObject();
+    if (questGiverIsWorldObject)
+    {
+        questGiverGuid = questGiver->GetGUID();
+        WorldObject const* worldObject = questGiver->ToWorldObject();
+        questGiverMapId = worldObject->GetMapId();
+        questGiverInstanceId = worldObject->GetInstanceId();
+        switch (questGiverTypeId)
+        {
+            case TYPEID_UNIT: questGiverTypeMask = TYPEMASK_UNIT; break;
+            case TYPEID_GAMEOBJECT: questGiverTypeMask = TYPEMASK_GAMEOBJECT; break;
+            case TYPEID_PLAYER: questGiverTypeMask = TYPEMASK_PLAYER; break;
+            default: break;
+        }
+    }
+    else if (questGiverTypeId == TYPEID_ITEM || questGiverTypeId == TYPEID_CONTAINER)
+    {
+        questGiverGuid = questGiver->GetGUID();
+        questGiverTypeMask = TYPEMASK_ITEM;
+    }
+
+    auto resolveQuestGiver = [this, questGiverTypeId, questGiverGuid, questGiverTypeMask,
+        questGiverMapId, questGiverInstanceId, questGiverIsWorldObject]() -> Object*
+    {
+        if (!questGiverTypeMask)
+            return nullptr;
+
+        if (questGiverIsWorldObject)
+        {
+            if (!IsInWorld() || GetMapId() != questGiverMapId || GetInstanceId() != questGiverInstanceId)
+                return nullptr;
+
+            Object* resolved = ObjectAccessor::GetObjectByTypeMask(*this, questGiverGuid, questGiverTypeMask);
+            if (!resolved || resolved->GetTypeId() != questGiverTypeId || !resolved->IsWorldObject() ||
+                resolved->IsDestroyedObject())
+                return nullptr;
+
+            WorldObject* worldObject = resolved->ToWorldObject();
+            if (!worldObject || !worldObject->IsInWorld() || worldObject->GetMap() != GetMap() ||
+                worldObject->GetMapId() != questGiverMapId || worldObject->GetInstanceId() != questGiverInstanceId)
+                return nullptr;
+
+            return resolved;
+        }
+
+        if (questGiverTypeId == TYPEID_ITEM || questGiverTypeId == TYPEID_CONTAINER)
+        {
+            Item* item = GetItemByGuid(questGiverGuid);
+            if (item && item->GetTypeId() == questGiverTypeId && !item->IsDestroyedObject())
+                return item;
+        }
+
+        return nullptr;
+    };
+
     AddQuest(quest, questGiver);
 
     bool brokenQuest = sObjectMgr->IsBrokenQuest(quest->GetQuestId());
@@ -16337,25 +16398,36 @@ void Player::AddQuestAndCheckCompletion(Quest const* quest, Object* questGiver)
     if (CanCompleteQuest(quest->GetQuestId()) || brokenQuest)
         CompleteQuest(quest->GetQuestId(), brokenQuest, false);
 
-    if (!questGiver)
+    if (!hasQuestGiver)
         return;
 
-    switch (questGiver->GetTypeId())
+    Object* liveQuestGiver = resolveQuestGiver();
+    switch (questGiverTypeId)
     {
         case TYPEID_UNIT:
-            sScriptMgr->OnQuestAccept(this, (questGiver->ToCreature()), quest);
-            questGiver->ToCreature()->AI()->OnQuestAccept(this, quest);
+            if (Creature* creature = liveQuestGiver ? liveQuestGiver->ToCreature() : nullptr)
+            {
+                sScriptMgr->OnQuestAccept(this, creature, quest);
+                liveQuestGiver = resolveQuestGiver();
+                if (Creature* currentCreature = liveQuestGiver ? liveQuestGiver->ToCreature() : nullptr)
+                    currentCreature->AI()->OnQuestAccept(this, quest);
+            }
             break;
         case TYPEID_ITEM:
         case TYPEID_CONTAINER:
         {
-            Item* item = (Item*)questGiver;
-            sScriptMgr->OnQuestAccept(this, item, quest);
+            if (Item* item = liveQuestGiver ? static_cast<Item*>(liveQuestGiver) : nullptr)
+                sScriptMgr->OnQuestAccept(this, item, quest);
             break;
         }
         case TYPEID_GAMEOBJECT:
-            sScriptMgr->OnQuestAccept(this, questGiver->ToGameObject(), quest);
-            questGiver->ToGameObject()->AI()->OnQuestAccept(this, quest);
+            if (GameObject* gameObject = liveQuestGiver ? liveQuestGiver->ToGameObject() : nullptr)
+            {
+                sScriptMgr->OnQuestAccept(this, gameObject, quest);
+                liveQuestGiver = resolveQuestGiver();
+                if (GameObject* currentGameObject = liveQuestGiver ? liveQuestGiver->ToGameObject() : nullptr)
+                    currentGameObject->AI()->OnQuestAccept(this, quest);
+            }
             break;
         default:
             break;
@@ -16598,6 +16670,44 @@ bool Player::CanSelectQuestPackageItem(QuestPackageItemEntry const* questPackage
 
 void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, bool announce)
 {
+    bool const questGiverIsSelf = questGiver == this;
+    ObjectGuid questGiverGuid;
+    uint32 questGiverTypeMask = 0;
+    uint32 questGiverMapId = 0;
+    uint32 questGiverInstanceId = 0;
+    if (questGiver && questGiver->IsWorldObject())
+    {
+        questGiverGuid = questGiver->GetGUID();
+        WorldObject const* worldObject = questGiver->ToWorldObject();
+        questGiverMapId = worldObject->GetMapId();
+        questGiverInstanceId = worldObject->GetInstanceId();
+        switch (questGiver->GetTypeId())
+        {
+            case TYPEID_UNIT: questGiverTypeMask = TYPEMASK_UNIT; break;
+            case TYPEID_GAMEOBJECT: questGiverTypeMask = TYPEMASK_GAMEOBJECT; break;
+            case TYPEID_PLAYER: questGiverTypeMask = TYPEMASK_PLAYER; break;
+            default: break;
+        }
+    }
+    auto resolveQuestGiver = [this, questGiverIsSelf, questGiverGuid, questGiverTypeMask,
+        questGiverMapId, questGiverInstanceId]() -> Object*
+    {
+        if (!questGiverTypeMask || !IsInWorld() || GetMapId() != questGiverMapId ||
+            GetInstanceId() != questGiverInstanceId)
+            return nullptr;
+        if (questGiverIsSelf)
+            return this;
+
+        Object* resolved = ObjectAccessor::GetObjectByTypeMask(*this, questGiverGuid, questGiverTypeMask);
+        if (!resolved || !resolved->IsWorldObject() || resolved->IsDestroyedObject())
+            return nullptr;
+        WorldObject* worldObject = resolved->ToWorldObject();
+        if (!worldObject || !worldObject->IsInWorld() || worldObject->GetMap() != GetMap() ||
+            worldObject->GetMapId() != questGiverMapId || worldObject->GetInstanceId() != questGiverInstanceId)
+            return nullptr;
+        return resolved;
+    };
+
     //this THING should be here to protect code from quest, which cast on player far teleport as a reward
     //should work fine, cause far teleport will be executed in Player::Update()
     SetCanDelayTeleport(true);
@@ -16839,35 +16949,59 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     //lets remove flag for delayed teleports
     SetCanDelayTeleport(false);
 
-    if (questGiver && questGiver->IsWorldObject())
-    {
-        //For AutoSubmition was added plr case there as it almost same exclute AI script cases.
-        // Send next quest
-        if (Quest const* nextQuest = GetNextQuest(questGiver, quest))
-        {
-            // Only send the quest to the player if the conditions are met
-            if (CanTakeQuest(nextQuest, false))
-            {
-                if (nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true))
-                    AddQuestAndCheckCompletion(nextQuest, questGiver);
-
-                PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, questGiver->GetGUID(), true, false);
-            }
-        }
-
-        PlayerTalkClass->ClearMenus();
-        if (Creature* creatureQGiver = questGiver->ToCreature())
-            creatureQGiver->AI()->OnQuestReward(this, quest, reward);
-        else if (GameObject* goQGiver = questGiver->ToGameObject())
-            goQGiver->AI()->OnQuestReward(this, quest, reward);
-    }
-
     sScriptMgr->OnQuestStatusChange(this, quest, oldStatus, QUEST_STATUS_REWARDED);
     sScriptMgr->OnPlayerQuestRewarded(this, quest);
 
     SendQuestGiverStatusMultiple();
 
     SetSaveTimer(1);
+
+    if (Object* postRewardGiver = resolveQuestGiver())
+    {
+        bool handled = false;
+        if (Creature* creatureQGiver = postRewardGiver->ToCreature())
+            handled = sScriptMgr->OnQuestReward(this, creatureQGiver, quest, reward);
+        else if (GameObject* goQGiver = postRewardGiver->ToGameObject())
+            handled = sScriptMgr->OnQuestReward(this, goQGiver, quest, reward);
+
+        // The native reward is already persisted. A handled post-reward hook owns
+        // the next-quest and questgiver-AI side effects, matching the client path.
+        if (!handled)
+        {
+            postRewardGiver = resolveQuestGiver();
+            if (postRewardGiver)
+            {
+                // For AutoSubmition was added plr case there as it almost same exclute AI script cases.
+                // Send next quest
+                if (Quest const* nextQuest = GetNextQuest(postRewardGiver, quest))
+                {
+                    // Only send the quest to the player if the conditions are met
+                    if (CanTakeQuest(nextQuest, false))
+                    {
+                        if (nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true))
+                            AddQuestAndCheckCompletion(nextQuest, postRewardGiver);
+
+                        // Accept callbacks may remove the giver or move the player.
+                        postRewardGiver = resolveQuestGiver();
+                        if (postRewardGiver)
+                            PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, questGiverGuid, true, false);
+                    }
+                }
+
+                PlayerTalkClass->ClearMenus();
+                // Auto-accept callbacks may remove the giver or move the player.
+                // Keep the established ordering, but never use the pre-callback pointer.
+                postRewardGiver = resolveQuestGiver();
+                if (postRewardGiver)
+                {
+                    if (Creature* creatureQGiver = postRewardGiver->ToCreature())
+                        creatureQGiver->AI()->OnQuestReward(this, quest, reward);
+                    else if (GameObject* goQGiver = postRewardGiver->ToGameObject())
+                        goQGiver->AI()->OnQuestReward(this, quest, reward);
+                }
+            }
+        }
+    }
 
 }
 

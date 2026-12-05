@@ -146,8 +146,8 @@ namespace LuaPlayer
         GameObject* object = sEluna->CHECK_GAMEOBJECT(L, 1);
         if (!object)
             return 0;
-        WorldPacket data(SMSG_SHOW_MAILBOX, 8);
-        data << uint64(object->GetGUID().GetCounter());
+        WorldPackets::Mail::MailGetList data(WorldPacket(CMSG_MAIL_GET_LIST, 0));
+        data.Mailbox = object->GetGUID();
         player->GetSession()->HandleGetMailList(data);
         return 0;
     }

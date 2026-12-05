@@ -399,9 +399,15 @@ class ControllerTests(unittest.TestCase):
             self.assertFalse(soak.initial_population_ready(200, 200, console))
             console.write_text("Loading world data...\n")
             self.assertFalse(soak.initial_population_ready(200, 200, console))
+            server = console.with_name("Server.log")
+            server.write_text("World initialized in 0 minutes 45 seconds\n")
+            self.assertFalse(soak.initial_population_ready(199, 200, server, console))
+            self.assertTrue(soak.initial_population_ready(200, 200, server, console))
+            server.write_text("Loading world data...\n")
+            self.assertFalse(soak.initial_population_ready(200, 200, server, console))
             console.write_text("World initialized in 0 minutes 45 seconds\n")
-            self.assertFalse(soak.initial_population_ready(199, 200, console))
-            self.assertTrue(soak.initial_population_ready(200, 200, console))
+            self.assertFalse(soak.initial_population_ready(199, 200, server, console))
+            self.assertTrue(soak.initial_population_ready(200, 200, server, console))
 
     def test_workload_guard_preserves_population_and_bg_progress(self):
         guard = soak.WorkloadGuard(200)

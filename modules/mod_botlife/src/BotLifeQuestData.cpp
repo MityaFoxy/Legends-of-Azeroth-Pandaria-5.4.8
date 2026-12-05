@@ -108,12 +108,14 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
             return data;
     }
 
-    std::set<uint32> starters, enders, entries;
+    std::set<uint32> starters, enders, gameObjectEnders, entries;
     for (auto const& relation : *sObjectMgr->GetCreatureQuestRelationMapHACK())
         if (relation.second == questId)
             starters.insert(relation.first);
     for (auto const& relation : sObjectMgr->GetCreatureQuestInvolvedRelationReverseBounds(questId))
         enders.insert(relation.second);
+    for (auto const& relation : sObjectMgr->GetGOQuestInvolvedRelationReverseBounds(questId))
+        gameObjectEnders.insert(relation.second);
     entries.insert(starters.begin(), starters.end());
     entries.insert(enders.begin(), enders.end());
     std::unordered_map<uint32_t, std::set<uint32_t>> sources;
@@ -155,49 +157,86 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
                 }
     }
     // Bound startup work; never silently publish a truncated plan.
-    if (entries.size() > 256)
+    if (entries.size() + gameObjectEnders.size() > 256)
     {
         data.error = QuestPlanReason::DataLimit;
         return data;
     }
     data.error = QuestPlanReason::None;
-    if (entries.empty())
+    if (entries.empty() && gameObjectEnders.empty())
         return data;
-    std::string ids;
-    for (uint32 entry : entries)
-        ids += (ids.empty() ? "" : ",") + std::to_string(entry);
-    // One bounded startup query; geometry is read from validated ObjectMgr data.
-    // Dynamic events/pools and phaseID/groups need a future live resolver.
-    QueryResult result = WorldDatabase.PQuery(
-        "SELECT c.guid FROM creature c WHERE c.id IN ({}) "
-        "AND NOT EXISTS (SELECT 1 FROM game_event_creature e WHERE e.guid=c.guid) "
-        "AND NOT EXISTS (SELECT 1 FROM pool_creature p WHERE p.guid=c.guid) LIMIT 4097", ids);
-    if (!result)
-        return data;
-    if (result->GetRowCount() > 4096)
+    if (!entries.empty())
     {
-        data.error = QuestPlanReason::DataLimit;
-        return data;
+        std::string ids;
+        for (uint32 entry : entries)
+            ids += (ids.empty() ? "" : ",") + std::to_string(entry);
+        // One bounded startup query; geometry is read from validated ObjectMgr data.
+        // Dynamic events/pools and phaseID/groups need a future live resolver.
+        QueryResult result = WorldDatabase.PQuery(
+            "SELECT c.guid FROM creature c WHERE c.id IN ({}) "
+            "AND NOT EXISTS (SELECT 1 FROM game_event_creature e WHERE e.guid=c.guid) "
+            "AND NOT EXISTS (SELECT 1 FROM pool_creature p WHERE p.guid=c.guid) LIMIT 4097", ids);
+        if (result)
+        {
+            if (result->GetRowCount() > 4096)
+            {
+                data.error = QuestPlanReason::DataLimit;
+                return data;
+            }
+            do
+            {
+                uint32 const guid = result->Fetch()[0].GetUInt32();
+                CreatureData const* spawn = sObjectMgr->GetCreatureData(guid);
+                if (!spawn || spawn->phaseid || spawn->phaseGroup || !spawn->phaseMask || !(spawn->spawnMask & 1))
+                    continue;
+                MapEntry const* map = sMapStore.LookupEntry(spawn->mapId);
+                if (!map || map->Instanceable() || !Trinity::IsValidMapCoord(spawn->posX, spawn->posY, spawn->posZ))
+                    continue;
+                QuestSpawn const candidate{guid, spawn->id, spawn->mapId, spawn->phaseMask,
+                    spawn->posX, spawn->posY, spawn->posZ};
+                if (starters.count(spawn->id))
+                    data.starters.push_back(candidate);
+                if (enders.count(spawn->id))
+                    data.enders.push_back(candidate);
+                for (QuestObjectiveData& objective : data.objectives)
+                    if (sources[objective.id].count(spawn->id))
+                        objective.candidates.push_back(candidate);
+            } while (result->NextRow());
+        }
     }
-    do
+
+    if (!gameObjectEnders.empty())
     {
-        uint32 const guid = result->Fetch()[0].GetUInt32();
-        CreatureData const* spawn = sObjectMgr->GetCreatureData(guid);
-        if (!spawn || spawn->phaseid || spawn->phaseGroup || !spawn->phaseMask || !(spawn->spawnMask & 1))
-            continue;
-        MapEntry const* map = sMapStore.LookupEntry(spawn->mapId);
-        if (!map || map->Instanceable() || !Trinity::IsValidMapCoord(spawn->posX, spawn->posY, spawn->posZ))
-            continue;
-        QuestSpawn const candidate{guid, spawn->id, spawn->mapId, spawn->phaseMask,
-            spawn->posX, spawn->posY, spawn->posZ};
-        if (starters.count(spawn->id))
-            data.starters.push_back(candidate);
-        if (enders.count(spawn->id))
-            data.enders.push_back(candidate);
-        for (QuestObjectiveData& objective : data.objectives)
-            if (sources[objective.id].count(spawn->id))
-                objective.candidates.push_back(candidate);
-    } while (result->NextRow());
+        std::string ids;
+        for (uint32 entry : gameObjectEnders)
+            ids += (ids.empty() ? "" : ",") + std::to_string(entry);
+        QueryResult result = WorldDatabase.PQuery(
+            "SELECT g.guid FROM gameobject g WHERE g.id IN ({}) "
+            "AND NOT EXISTS (SELECT 1 FROM game_event_gameobject e WHERE e.guid=g.guid) "
+            "AND NOT EXISTS (SELECT 1 FROM pool_gameobject p WHERE p.guid=g.guid) LIMIT 4097", ids);
+        if (result)
+        {
+            if (result->GetRowCount() > 4096)
+            {
+                data.error = QuestPlanReason::DataLimit;
+                return data;
+            }
+            do
+            {
+                uint32 const guid = result->Fetch()[0].GetUInt32();
+                GameObjectData const* spawn = sObjectMgr->GetGOData(guid);
+                if (!spawn || !gameObjectEnders.count(spawn->id) || spawn->phaseid || spawn->phaseGroup ||
+                    !spawn->phaseMask || !(spawn->spawnMask & 1) || spawn->gameEventId || spawn->spawntimesecs < 0 ||
+                    !sObjectMgr->GetGameObjectTemplate(spawn->id))
+                    continue;
+                MapEntry const* map = sMapStore.LookupEntry(spawn->mapid);
+                if (!map || map->Instanceable() || !Trinity::IsValidMapCoord(spawn->posX, spawn->posY, spawn->posZ))
+                    continue;
+                data.enders.push_back({guid, spawn->id, spawn->mapid, spawn->phaseMask,
+                    spawn->posX, spawn->posY, spawn->posZ, true});
+            } while (result->NextRow());
+        }
+    }
     return data;
 }
 
