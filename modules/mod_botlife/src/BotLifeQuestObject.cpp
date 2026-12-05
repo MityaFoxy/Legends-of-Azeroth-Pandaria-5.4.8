@@ -6,6 +6,7 @@
 #include "Map.h"
 #include "Player.h"
 #include "WorldSession.h"
+#include <algorithm>
 #include <cmath>
 
 namespace BotLife
@@ -46,17 +47,32 @@ char const* QuestObjectApproachRejection(Player& bot, GameObject const* object)
     float const scale = object->GetObjectScale();
     if (!bounds || !(scale > 0) || !(bounds->maxZ > bounds->minZ))
         return "object-line-of-sight-blocked";
+    G3D::Vector3 const origin{object->GetPositionX(),object->GetPositionY(),object->GetPositionZ()};
+    G3D::Vector3 const eye{bot.GetPositionX(),bot.GetPositionY(),bot.GetPositionZ() + bot.GetCollisionHeight()};
+    auto const rotation = object->GetWorldRotation().toRotationMatrix();
+    auto visible = [&](G3D::Vector3 const& point)
+    {
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
+            bot.GetMap()->isInLineOfSight(eye.x, eye.y, eye.z, point.x, point.y, point.z,
+                bot.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing);
+    };
+    if (object->GetGOInfo()->type == GAMEOBJECT_TYPE_QUESTGIVER && std::isfinite(scale) &&
+        bounds->minX < bounds->maxX && bounds->minY < bounds->maxY)
+    {
+        // A tall questgiver can obscure its own centre and top. Use the same
+        // oriented display bounds as native interaction, without the range padding.
+        G3D::Vector3 const localEye = rotation.transpose() * (eye - origin);
+        G3D::Vector3 const face{
+            std::clamp(localEye.x, bounds->minX * scale, bounds->maxX * scale),
+            std::clamp(localEye.y, bounds->minY * scale, bounds->maxY * scale),
+            std::clamp(localEye.z, bounds->minZ * scale, bounds->maxZ * scale)};
+        if ((localEye - face).squaredLength() > 0.0001f && visible(origin + rotation * face))
+            return nullptr;
+    }
     G3D::Vector3 const upperCentre{
         (bounds->minX + bounds->maxX) * scale * 0.5f,
         (bounds->minY + bounds->maxY) * scale * 0.5f, bounds->maxZ * scale + 0.05f};
-    G3D::Vector3 const surface = object->GetWorldRotation().toRotationMatrix() * upperCentre;
-    if (!std::isfinite(surface.x) || !std::isfinite(surface.y) || !std::isfinite(surface.z))
-        return "object-line-of-sight-blocked";
-    bool const visible = bot.GetMap()->isInLineOfSight(bot.GetPositionX(), bot.GetPositionY(),
-        bot.GetPositionZ() + bot.GetCollisionHeight(), object->GetPositionX() + surface.x,
-        object->GetPositionY() + surface.y, object->GetPositionZ() + surface.z,
-        bot.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing);
-    return visible ? nullptr : "object-line-of-sight-blocked";
+    return visible(origin + rotation * upperCentre) ? nullptr : "object-line-of-sight-blocked";
 }
 
 QuestObjectUseResult TryUseQuestObject(Player& bot, GameObject& object, QuestPlanData const& data)

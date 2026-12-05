@@ -251,6 +251,12 @@ public:
 
         if (!_target)
             return Fail("missing-target");
+        if (_stage == QuestPlanStage::TurnIn && !_hunt.IsFighting())
+        {
+            char const* reason = nullptr;
+            if (FindReachableQuestEnder(bot, _data.questId, *_target, reason))
+                return FinishTurnIn(bot);
+        }
         _hunt.Safety().SetTarget(_stage == QuestPlanStage::Hunt ? _target->guid : 0);
         if (!_hunt.Safety().CanApproach(RouteTarget()) || (_travel.ControlsMovement() && !_hunt.Safety().RouteSafe()))
         {
@@ -357,14 +363,7 @@ public:
                 ClearTarget();
             }
             else
-            {
-                // One invocation only. Failure is terminal, so hooks/rewards cannot be retried.
-                if (!TryTurnInQuest(bot, _data, *_target, _reason))
-                    return Fail(_reason);
-                _rewarded = true;
-                _result = ActivityResult::Completed;
-                ClearTarget();
-            }
+                return FinishTurnIn(bot);
         }
         return _result;
     }
@@ -445,6 +444,17 @@ public:
     }
 
 private:
+    ActivityResult FinishTurnIn(Player& bot)
+    {
+        _travel.Cancel();
+        if (!TryTurnInQuest(bot, _data, *_target, _reason))
+            return Fail(_reason);
+        _rewarded = true;
+        _result = ActivityResult::Completed;
+        ClearTarget();
+        return _result;
+    }
+
     bool HasAlternativeSpawns() const
     {
         return _stage == QuestPlanStage::Hunt || _stage == QuestPlanStage::Interact;
@@ -469,7 +479,7 @@ private:
     {
         QuestSpawn destination = *_target;
         // The safety layer resolves creature entries. A gameobject is a fixed destination.
-        if (_stage == QuestPlanStage::Interact)
+        if (_stage == QuestPlanStage::Interact || (_stage == QuestPlanStage::TurnIn && destination.isGameObject))
             destination.entry = 0;
         return destination;
     }

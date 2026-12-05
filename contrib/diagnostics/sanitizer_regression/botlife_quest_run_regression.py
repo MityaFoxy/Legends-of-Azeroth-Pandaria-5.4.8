@@ -88,17 +88,45 @@ struct Config {
 auto* sConfigMgr=&config;
 struct Creature;
 struct Player;
-struct GameObject {
+struct GameObject;
+struct Map;
+struct WorldObject {
+    virtual ~WorldObject() = default;
+    virtual bool IsInWorld() const = 0;
+    virtual uint32 GetEntry() const = 0;
+    virtual uint32 GetPhaseMask() const = 0;
+    virtual Map* GetMap() const = 0;
+    virtual bool hasInvolvedQuest(uint32) const = 0;
+    virtual float GetPositionX() const = 0;
+    virtual float GetPositionY() const = 0;
+    virtual float GetPositionZ() const = 0;
+};
+struct GameObject : WorldObject {
     bool near=true;
+    bool world=true,spawned=true,involved=true;
+    uint32 entry=20,phase=1;
+    float x=0,y=0,z=0;
+    Map* map=nullptr;
+    bool IsInWorld() const override { return world; }
+    bool isSpawned() const { return spawned; }
+    uint32 GetEntry() const override { return entry; }
+    uint32 GetPhaseMask() const override { return phase; }
+    Map* GetMap() const override { return map; }
+    bool hasInvolvedQuest(uint32) const override { return involved; }
+    float GetPositionX() const override { return x; }
+    float GetPositionY() const override { return y; }
+    float GetPositionZ() const override { return z; }
     bool IsAtInteractDistance(Player*) const { return near; }
 };
 struct Guid { uint32 value=0; uint32 GetCounter() const { return value; } };
 using ObjectGuid=Guid;
 struct Map {
     std::unordered_map<uint32,Creature*> creatures;
+    std::unordered_map<uint32,GameObject*> gameObjects;
     Creature* GetCreatureBySpawnId(uint32 id) { auto i=creatures.find(id); return i==creatures.end()?nullptr:i->second; }
+    GameObject* GetGameObjectBySpawnId(uint32 id) { auto i=gameObjects.find(id); return i==gameObjects.end()?nullptr:i->second; }
 };
-struct Creature : DamageStats {
+struct Creature : WorldObject, DamageStats {
     Map* map=nullptr;
     bool alive=true,world=true,combat=false,evade=false,elite=false,involved=true,offers=true;
     uint32 entry=20,phase=1,level=10,owner=0;
@@ -112,14 +140,14 @@ struct Creature : DamageStats {
     Player* recipient=nullptr;
     Guid GetGUID() const { return {guid}; }
     Player* GetLootRecipient() const { return recipient; }
-    bool IsAlive() const { return alive; } bool IsInWorld() const { return world; }
+    bool IsAlive() const { return alive; } bool IsInWorld() const override { return world; }
     bool IsInCombat() const { return combat; } bool IsInEvadeMode() const { return evade; }
     bool isElite() const { return elite; } uint32 GetOwnerGUID() const { return owner; }
-    uint32 GetEntry() const { return entry; } uint32 GetPhaseMask() const { return phase; }
+    uint32 GetEntry() const override { return entry; } uint32 GetPhaseMask() const override { return phase; }
     uint32 GetLevel() const { return level; } auto const& GetLootRecipients() const { return taps; }
-    Map* GetMap() const { return map; }
-    bool hasInvolvedQuest(uint32) const { return involved; } bool hasQuest(uint32) const { return offers; }
-    float GetPositionX() const { return x; } float GetPositionY() const { return y; } float GetPositionZ() const { return z; }
+    Map* GetMap() const override { return map; }
+    bool hasInvolvedQuest(uint32) const override { return involved; } bool hasQuest(uint32) const { return offers; }
+    float GetPositionX() const override { return x; } float GetPositionY() const override { return y; } float GetPositionZ() const override { return z; }
 };
 struct Player : DamageStats {
     uint32 guid=6;
@@ -154,15 +182,14 @@ struct Player : DamageStats {
     uint32 GetInstanceId() const { return 0; } uint32 GetLevel() const { return 10; }
     float GetPositionX() const { return snapshot.x; } float GetPositionY() const { return snapshot.y; } float GetPositionZ() const { return snapshot.z; }
     Map* GetMap() { return &map; } Guid GetGUID() const { return {guid}; }
-    bool CanSeeOrDetect(Creature*) const { return visible; }
+    bool CanSeeOrDetect(WorldObject*) const { return visible; }
     bool IsValidAttackTarget(Creature*) const { return validAttack; }
-    bool IsWithinLOSInMap(Creature*) const { return los; }
-    bool IsWithinLOSInMap(GameObject*) const { return los; }
-    bool IsWithinDistInMap(Creature* npc,float r) const {
-      float dx=npc->x-snapshot.x,dy=npc->y-snapshot.y,dz=npc->z-snapshot.z;
+    bool IsWithinLOSInMap(WorldObject*) const { return los; }
+    bool IsWithinDistInMap(WorldObject* npc,float r) const {
+      float dx=npc->GetPositionX()-snapshot.x,dy=npc->GetPositionY()-snapshot.y,dz=npc->GetPositionZ()-snapshot.z;
       return dx*dx+dy*dy+dz*dz <= r*r;
     }
-    bool CanInteractWithQuestGiver(Creature* npc) const { return interact && IsWithinDistInMap(npc,5); }
+    bool CanInteractWithQuestGiver(WorldObject* npc) const { return interact && IsWithinDistInMap(npc,5); }
     QuestStatus GetQuestStatus(uint32) const {
       using P=BotLife::QuestProgress;
       switch(snapshot.progress) {
@@ -175,7 +202,7 @@ struct Player : DamageStats {
     uint32 FindQuestSlot(uint32) const { return GetQuestRewardStatus(1)?MAX_QUEST_LOG_SIZE:0; }
     bool CanRewardQuest(Quest const*,bool) { ++checks; return eligibleReward; }
     bool CanRewardQuest(Quest const*,uint32,bool) { ++inventoryChecks; return inventory; }
-    void RewardQuest(Quest const*,uint32,Creature*) { ++rewards; if(rewardEffect) snapshot.progress=BotLife::QuestProgress::Rewarded; }
+    void RewardQuest(Quest const*,uint32,WorldObject*) { ++rewards; if(rewardEffect) snapshot.progress=BotLife::QuestProgress::Rewarded; }
 };
 using Unit=Creature;
 struct TargetValue { Unit* value=nullptr; Unit* Get() { return value; } void Set(Unit* p) { value=p; } };
@@ -222,11 +249,14 @@ char const* TryLootQuestItem(Player& bot, Creature&, QuestPlanData const& data) 
 GameObject questObject;
 bool objectBusy=false;
 uint32 objectChecks=0;
-GameObject* FindQuestObject(Player&, QuestSpawn const& target) {
-    return target.guid==12 ? &questObject : nullptr;
+GameObject* FindQuestObject(Player& bot, QuestSpawn const& target) {
+    if (target.guid==12) return &questObject;
+    auto* go=bot.map.GetGameObjectBySpawnId(target.guid);
+    return go && go->world && go->spawned && go->map==&bot.map && go->entry==target.entry &&
+           (go->phase & bot.GetPhaseMask()) ? go : nullptr;
 }
 char const* QuestObjectApproachRejection(Player& bot, GameObject const* object) {
-    if (!object) return "object-unavailable";
+    if (!object || !bot.visible) return "object-unavailable";
     if (!object->near) return "object-out-of-range";
     return bot.los ? nullptr : "object-line-of-sight-blocked";
 }
@@ -302,7 +332,7 @@ public:
 tests = r'''
 using namespace BotLife;
 struct Scene {
-    Player bot; PlayerbotAI ai{&bot}; Creature giver,enemy;
+    Player bot; PlayerbotAI ai{&bot}; Creature giver,enemy; GameObject objectGiver;
     QuestPlanData data; QuestSpawn ender{10,20,1,1,100,0,0};
     std::unique_ptr<ActivityExecutor> run;
     Scene() {
@@ -313,7 +343,9 @@ struct Scene {
       NativeTravelMovement::moves=0; NativeTravelMovement::route=NativeTravelMovement::valid=true;
       NativeTravelMovement::lost=NativeTravelMovement::unsafe=NativeTravelMovement::blocked=false;
       giver.map=enemy.map=&bot.map; giver.x=100; enemy.x=10; enemy.entry=30;
+      objectGiver.map=&bot.map; objectGiver.x=100; objectGiver.entry=20;
       bot.map.creatures={{10,&giver},{11,&enemy}};
+      bot.map.gameObjects={{10,&objectGiver}};
       data.questId=42; data.error=QuestPlanReason::None; data.starters={ender}; data.enders={ender};
       data.objectives={{1,30,1,{{11,30,1,1,10,0,0}}}};
     }
@@ -539,6 +571,35 @@ int main() {
     { Scene s; clockMs=UINT32_MAX-20000; s.enemy.x=100; NativeTravelMovement::unsafe=true; s.start(); s.tick();
       NativeTravelMovement::unsafe=false; s.enemy.x=10;
       s.tick(44999); assert(!s.ai.attacks); s.tick(1); assert(s.ai.attacks==1); }
+    // An accessible quest stone does not require walking to its model origin.
+    for (int mode=0;mode<5;++mode) {
+      Scene s; s.data.enders.front().isGameObject=true;
+      s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=97.2f;
+      QuestSafety::blockedTarget=10;
+      if (mode==1) s.bot.snapshot.x=90;
+      if (mode==2) s.bot.los=false;
+      if (mode==3) s.bot.combat=true;
+      if (mode==4) s.bot.visible=false;
+      s.start(); auto result=s.tick();
+      if (mode==0) {
+        assert(result==ActivityResult::Completed && s.bot.rewards==1);
+        assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1);
+      }
+      else assert(s.bot.rewards==0);
+      assert(!s.ai.attacks && !NativeTravelMovement::moves);
+    }
+    // A live NPC within interaction range can take the quest before any travel is issued.
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=96.9f;
+      s.start(); assert(s.tick()==ActivityResult::Completed);
+      assert(s.bot.rewards==1 && !NativeTravelMovement::moves);
+      assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1); }
+    // The spawn can walk away from its recorded location or be hidden by a wall.
+    for (bool blockedLos : {false,true}) {
+      Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=96.9f;
+      if (blockedLos) s.bot.los=false; else s.giver.x=115;
+      s.start(); assert(s.tick()==ActivityResult::Running);
+      assert(!s.bot.rewards && NativeTravelMovement::moves==1);
+    }
     // TurnIn safety waits are bounded, throttle checks and preserve COMPLETE.
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.enemy.x=70;
       QuestSafety::blockedTarget=10; QuestSafety::blocker=11; s.start(); s.tick(); s.tick();
@@ -680,6 +741,28 @@ int main() {
       if(mode==4) assert(std::string(reason)=="interaction-cast-active");
       if(mode==22) assert(std::string(reason)=="interaction-autorepeat-active");
     }
+    // Static GameObject quest enders use the same live interaction and native
+    // reward gates as Creature enders, and must resolve from the current map.
+    for(int mode=0;mode<8;++mode) {
+      Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      s.ender.isGameObject=true;
+      switch(mode) {
+        case 0:s.bot.map.gameObjects.erase(10);break;
+        case 1:s.objectGiver.world=false;break;
+        case 2:s.objectGiver.spawned=false;break;
+        case 3:s.objectGiver.entry=99;break;
+        case 4:s.objectGiver.map=nullptr;break;
+        case 5:s.objectGiver.phase=2;break;
+        case 6:s.bot.visible=false;break;
+        case 7:s.objectGiver.involved=false;break;
+      }
+      char const* reason=nullptr;
+      assert(!TryTurnInQuest(s.bot,s.data,s.ender,reason) && !s.bot.rewards);
+    }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      s.ender.isGameObject=true; char const* reason=nullptr;
+      assert(TryTurnInQuest(s.bot,s.data,s.ender,reason) && s.bot.rewards==1);
+      assert(s.bot.checks==1 && s.bot.inventoryChecks==1); }
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100; s.bot.rewardEffect=false;
       s.start(); assert(s.tick()==ActivityResult::Failed && s.bot.rewards==1);
       s.tick(); assert(s.bot.rewards==1); }

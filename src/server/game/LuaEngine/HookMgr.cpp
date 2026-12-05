@@ -366,7 +366,7 @@ bool HookMgr::OnQuestComplete(Player* pPlayer, Creature* pCreature, Quest const*
     return true;
 }
 
-bool HookMgr::OnQuestReward(Player* pPlayer, Creature* pCreature, Quest const* pQuest)
+bool HookMgr::OnQuestReward(Player* pPlayer, Creature* pCreature, Quest const* pQuest, uint32 opt)
 {
     int bind = sEluna->CreatureEventBindings->GetBind(pCreature->GetEntry(), CREATURE_EVENT_ON_QUEST_REWARD);
     if (!bind)
@@ -376,7 +376,8 @@ bool HookMgr::OnQuestReward(Player* pPlayer, Creature* pCreature, Quest const* p
     sEluna->Push(sEluna->L, pPlayer);
     sEluna->Push(sEluna->L, pCreature);
     sEluna->Push(sEluna->L, pQuest);
-    sEluna->ExecuteCall(4, 0);
+    sEluna->Push(sEluna->L, opt);
+    sEluna->ExecuteCall(5, 0);
     return true;
 }
 
@@ -483,7 +484,7 @@ bool HookMgr::OnQuestComplete(Player* pPlayer, GameObject* pGameObject, Quest co
     return true;
 }
 
-bool HookMgr::OnQuestReward(Player* pPlayer, GameObject* pGameObject, Quest const* pQuest)
+bool HookMgr::OnQuestReward(Player* pPlayer, GameObject* pGameObject, Quest const* pQuest, uint32 opt)
 {
     int bind = sEluna->GameObjectEventBindings->GetBind(pGameObject->GetEntry(), GAMEOBJECT_EVENT_ON_QUEST_REWARD);
     if (!bind)
@@ -493,7 +494,8 @@ bool HookMgr::OnQuestReward(Player* pPlayer, GameObject* pGameObject, Quest cons
     sEluna->Push(sEluna->L, pPlayer);
     sEluna->Push(sEluna->L, pGameObject);
     sEluna->Push(sEluna->L, pQuest);
-    sEluna->ExecuteCall(4, 0);
+    sEluna->Push(sEluna->L, opt);
+    sEluna->ExecuteCall(5, 0);
     return true;
 }
 

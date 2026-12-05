@@ -4,11 +4,14 @@ import datetime
 import argparse
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(sys.argv.pop(1)) / "contrib/diagnostics"))
 from botlife_schedule_observer import ScheduleObserver
-from botlife_schedule_smoke import parse_quest_ids, profile_settings, verify_candidate_roster
+from botlife_quest_candidates import shortlist
+from botlife_sanitizer_soak import ConsoleEvents
+from botlife_schedule_smoke import observe_logs, parse_quest_ids, profile_settings, verify_candidate_roster
 
 
 class EvidenceTests(unittest.TestCase):
@@ -130,6 +133,98 @@ class EvidenceTests(unittest.TestCase):
         self.life(40, "activity=QUEST event=resume reason=resurrected duration_ms=10000")
         row = self.row(40)
         self.assertEqual((row["seconds"]["QUEST"], row["seconds"]["COMBAT"], row["seconds"]["DEATH"]), (10, 10, 20))
+
+    def interrupt_for_death(self, seconds):
+        self.life(seconds, "transition=FREE->FREE reason=death result=interrupted duration_ms=1000")
+
+    def revival(self, seconds, guid=1138, action="revive from corpse", raw=True, result=True, alive=True):
+        stamp = self.when(seconds).strftime("%Y-%m-%d_%H:%M:%S")
+        self.observer.inspect_execution(f"{stamp} DEBUG [playerbots.execution] event=action-execution bot={guid} "
+                                        f"action='{action}' raw={str(raw).lower()} result={str(result).lower()} "
+                                        f"alive={str(alive).lower()}")
+
+    def test_interrupted_death_ends_at_confirmed_revival_even_if_appender_is_read_late(self):
+        for action in ("revive from corpse", "spirit healer"):
+            with self.subTest(action=action):
+                self.observer = ScheduleObserver([1138])
+                self.start(0, "FREE")
+                self.interrupt_for_death(5)
+                self.observer.begin(self.when(10))
+                self.start(105, "FREE")
+                self.assertEqual(self.row(110)["seconds"]["UNOBSERVED"], 95)
+                self.revival(100, action=action)
+                seconds = self.row(110)["seconds"]
+                self.assertEqual((seconds["DEATH"], seconds["UNOBSERVED"], seconds["FREE"]), (90, 5, 5))
+                self.assertEqual(self.row(110)["native_quest_seconds"], 0)
+
+    def test_unconfirmed_death_remains_unobserved(self):
+        self.start(0, "FREE")
+        self.interrupt_for_death(10)
+        self.revival(9)
+        self.revival(40, guid=584)
+        self.revival(50, alive=False)
+        self.revival(60, raw=False)
+        self.revival(70, result=False)
+        self.revival(80, action="revive pet")
+        self.start(100, "FREE")
+        self.revival(101)
+        self.assertEqual(self.row(110)["seconds"].get("DEATH", 0), 0)
+        self.assertEqual(self.row(110)["seconds"]["UNOBSERVED"], 90)
+
+    def test_pending_death_only_counts_through_observed_revival(self):
+        self.start(0, "FREE")
+        self.interrupt_for_death(10)
+        self.revival(100)
+        self.assertEqual(self.row(80)["seconds"]["UNOBSERVED"], 70)
+        self.assertEqual(self.row(110)["seconds"]["DEATH"], 90)
+        self.assertEqual(self.row(110)["seconds"]["UNOBSERVED"], 10)
+
+    def test_controller_drains_both_appenders_across_ticks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            logs = pathlib.Path(directory)
+            life = logs / "BotLife.log"
+            reader = ConsoleEvents(logs / "console.log", life)
+            lines = [(0, "activity=FREE event=start reason=enabled"),
+                     (10, "transition=FREE->FREE reason=death result=interrupted duration_ms=10000"),
+                     (100, "activity=FREE event=start reason=enabled")]
+            life.write_text("".join(f"{self.when(t):%Y-%m-%d_%H:%M:%S} INFO [playerbots.botlife] "
+                                    f"BotLife bot=1138 {body}\n" for t, body in lines))
+            observe_logs(reader, logs, self.observer)
+            self.assertEqual(self.row(100)["seconds"]["UNOBSERVED"], 90)
+            (logs / "Execution.log").write_text(f"{self.when(100):%Y-%m-%d_%H:%M:%S} DEBUG [playerbots.execution] "
+                                                "event=action-execution bot=1138 action='revive from corpse' "
+                                                "raw=true result=true alive=true\n")
+            for _ in range(2):
+                observe_logs(reader, logs, self.observer)
+                self.assertEqual(self.row(100)["seconds"]["DEATH"], 90)
+                self.assertEqual(self.row(100)["observed_seconds"], 100)
+
+    def test_only_matching_adjacent_activity_start_covers_a_transition(self):
+        for delay, activity, reason, result, covered in (
+                (1, "WALK", "test", "completed", True), (1, "WALK", "test", "failed", True),
+                (2, "WALK", "test", "completed", False), (1, "FREE", "test", "completed", False),
+                (1, "WALK", "reset", "completed", False), (1, "WALK", "test", "interrupted", False)):
+            with self.subTest(delay=delay, activity=activity, reason=reason, result=result):
+                self.setUp()
+                self.start(0, "LEISURE")
+                self.life(10, f"transition=LEISURE->WALK reason=test result={result} duration_ms=10000")
+                self.emit(11, "walk guid=1138 event=start landmark=3")
+                self.assertEqual(self.row(11)["seconds"]["UNOBSERVED"], 1)
+                self.life(10 + delay, f"activity={activity} event=start reason={reason} budget_ms=30000")
+                seconds = self.row(15)["seconds"]
+                self.assertEqual(seconds.get("TRANSITION", 0), int(covered))
+                self.assertEqual(seconds.get("UNOBSERVED", 0), 0 if covered else delay)
+
+    def test_repeated_handoffs_do_not_prove_independent_activities(self):
+        self.observer = ScheduleObserver([584, 1138])
+        self.observer.begin(self.when(0))
+        self.start(0, "LEISURE", guid=584)
+        self.start(0, "LEISURE")
+        for t in (10, 20):
+            self.transition(t, "LEISURE", "LEISURE", 9000)
+            self.start(t + 1, "LEISURE")
+        self.assertEqual(self.row(30)["seconds"]["TRANSITION"], 2)
+        self.assertEqual(self.observer.desync_seconds(self.when(30)), 0)
 
     def test_common_window_clips_early_login_without_inventing_completion(self):
         self.observer = ScheduleObserver([1138])
@@ -273,6 +368,14 @@ class EvidenceTests(unittest.TestCase):
 
 
 class AllowlistTests(unittest.TestCase):
+    def test_explicit_bot_can_be_outside_the_global_shortlist(self):
+        closer = [(distance, str(distance + 1000)) for distance in range(100)]
+        farther = (1012, "87")
+        rows = [farther, *closer]
+        self.assertEqual(shortlist(rows, set()), closer)
+        self.assertEqual(shortlist(rows, {87, 1000}), [closer[0], farther])
+        self.assertEqual(shortlist(rows, {80}), [])
+
     def test_shared_allowlist_is_normalized(self):
         self.assertEqual(parse_quest_ids("8320,216,216"), [216, 8320])
 

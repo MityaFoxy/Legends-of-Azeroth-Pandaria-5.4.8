@@ -1,7 +1,9 @@
 #include "BotLifeQuestTurnIn.h"
 #include "BotLifeQuestData.h"
+#include "BotLifeQuestObject.h"
 
 #include "Creature.h"
+#include "GameObject.h"
 #include "Map.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -31,6 +33,32 @@ char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
     return nullptr;
 }
 
+WorldObject* FindReachableQuestEnder(Player& bot, uint32_t questId, QuestSpawn const& ender, char const*& reason)
+{
+    reason = "ender-context-changed";
+    if (ender.mapId != bot.GetMapId() || !(ender.phaseMask & bot.GetPhaseMask()))
+        return nullptr;
+
+    reason = "ender-missing-or-unavailable";
+    if (ender.isGameObject)
+    {
+        GameObject* go = FindQuestObject(bot, ender);
+        if (!go || !go->hasInvolvedQuest(questId) || !bot.CanInteractWithQuestGiver(go) ||
+            QuestObjectApproachRejection(bot, go))
+            return nullptr;
+        return go;
+    }
+
+    Creature* npc = bot.GetMap()->GetCreatureBySpawnId(ender.guid);
+    if (!npc || !npc->IsInWorld() || !npc->IsAlive() || npc->IsInCombat() || npc->GetEntry() != ender.entry ||
+        npc->GetMap() != bot.GetMap() || !(npc->GetPhaseMask() & bot.GetPhaseMask()) || !bot.CanSeeOrDetect(npc))
+        return nullptr;
+    reason = "ender-interaction-denied";
+    if (!npc->hasInvolvedQuest(questId) || !bot.CanInteractWithQuestGiver(npc) || !bot.IsWithinLOSInMap(npc))
+        return nullptr;
+    return npc;
+}
+
 bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& ender, char const*& reason)
 {
     reason = QuestExecutionRejection(bot, data);
@@ -51,24 +79,16 @@ bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& en
     reason = "interaction-autorepeat-active";
     if (bot.IsNonMeleeSpellCasted(false))
         return false;
-    reason = "ender-context-changed";
-    if (ender.mapId != bot.GetMapId() || !(ender.phaseMask & bot.GetPhaseMask()))
-        return false;
-    Creature* npc = bot.GetMap()->GetCreatureBySpawnId(ender.guid);
-    reason = "ender-missing-or-unavailable";
-    if (!npc || !npc->IsInWorld() || !npc->IsAlive() || npc->IsInCombat() || npc->GetEntry() != ender.entry ||
-        npc->GetMap() != bot.GetMap() || !(npc->GetPhaseMask() & bot.GetPhaseMask()) || !bot.CanSeeOrDetect(npc))
-        return false;
-    reason = "ender-interaction-denied";
-    if (!npc->hasInvolvedQuest(data.questId) || !bot.CanInteractWithQuestGiver(npc) || !bot.IsWithinLOSInMap(npc))
+    WorldObject* questGiver = FindReachableQuestEnder(bot, data.questId, ender, reason);
+    if (!questGiver)
         return false;
     Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
     reason = "native-reward-denied";
     // The reward-ID overload checks inventory only in this core. Both checks are required.
     if (!quest || !bot.CanRewardQuest(quest, false) || !bot.CanRewardQuest(quest, uint32(0), false))
         return false;
-    bot.RewardQuest(quest, 0, npc); // Native money/XP/items/reputation, persistence and script hooks.
-    // No live pointer is dereferenced after hooks.
+    bot.RewardQuest(quest, 0, questGiver); // Native reward, persistence, scripts and questgiver AI.
+    // No live pointer is dereferenced after callbacks.
     reason = "reward-not-confirmed";
     if (!bot.GetQuestRewardStatus(data.questId) || bot.FindQuestSlot(data.questId) < MAX_QUEST_LOG_SIZE)
         return false;

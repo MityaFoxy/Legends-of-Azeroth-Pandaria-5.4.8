@@ -15,10 +15,20 @@ from sanitizer_soak import setting
 from botlife_quest_dependencies import QuestDependencies
 
 
+def shortlist(rows, guids):
+    if guids:
+        return sorted(row for row in rows if int(row[1]) in guids)
+    return sorted(rows)[:100]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--guid", action="append", type=int, default=[],
+                        help="Show all eligible quests for this bot (repeatable)")
     args = parser.parse_args()
+    if any(not 0 < guid <= 0xFFFFFFFF for guid in args.guid):
+        parser.error("--guid must be a positive uint32")
     config = args.config.read_text()
     host, port, user, password, characters = setting(config, "CharacterDatabaseInfo").split(";")
     world = setting(config, "WorldDatabaseInfo").split(";")[-1]
@@ -91,7 +101,7 @@ FROM `{world}`.quest_template q LEFT JOIN `{world}`.quest_template_addon a ON a.
             if distance <= 1500 and (key not in candidates or distance < candidates[key][0]):
                 candidates[key] = (distance, guid, name, str(cls), str(level), map_id, qid, qlevel, title, hp, spec)
     print("distance\tguid\tname\tclass\tlevel\tmap\tquest\tquestLevel\ttitle\thp\tspec")
-    for row in sorted(candidates.values())[:100]:
+    for row in shortlist(candidates.values(), set(args.guid)):
         print("\t".join((str(round(row[0])), *row[1:])))
 
 

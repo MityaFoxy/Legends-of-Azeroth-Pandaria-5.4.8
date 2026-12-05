@@ -236,6 +236,7 @@ struct EventMgr
         LuaEvent(EventProcessor* _events, int _funcRef, uint32 _delay, uint32 _calls, Object* _obj);
 
         ~LuaEvent();
+        void DetachFromLua();
 
         // Should never execute on dead events
         bool Execute(uint64 time, uint32 diff);
@@ -277,7 +278,7 @@ struct EventMgr
         if (it == LuaEvents.end())
             return;
         for (EventSet::const_iterator itr = it->second.begin(); itr != it->second.end(); ++itr) // Loop events
-            (*itr)->to_Abort = true; // Abort event
+            (*itr)->DetachFromLua();
     }
 
     // Remove all timed events
@@ -563,6 +564,8 @@ class Eluna
 
         ~Eluna()
         {
+            // External unit queues can outlive this Lua state.
+            m_EventMgr.RemoveEvents();
             for (std::map<int, std::vector<int> >::iterator itr = ServerEventBindings.begin(); itr != ServerEventBindings.end(); ++itr)
             {
                 for (std::vector<int>::iterator it = itr->second.begin(); it != itr->second.end(); ++it)
