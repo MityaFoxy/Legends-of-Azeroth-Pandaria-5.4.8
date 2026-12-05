@@ -12,6 +12,7 @@
 #include "BotLifeAbilities.h"
 
 #include "Creature.h"
+#include "DBCStores.h"
 #include "Log.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -246,6 +247,28 @@ public:
                 return ActivityResult::Running;
             }
         }
+        else if (_stage == QuestPlanStage::Explore)
+        {
+            if (_exploreArrived)
+                return GetMSTimeDiffToNow(*_exploreArrived) < 5000 ? ActivityResult::Running : Fail("explore-entry-not-credited");
+
+            auto const& area = *plan.objectives.front().candidate;
+            auto const* trigger = sAreaTriggerStore.LookupEntry(area.entry);
+            if (!trigger)
+                return Fail("missing-explore-area");
+            bool const inside = bot.IsInAreaTrigger(trigger);
+            if (_leavingExplore && !inside)
+            {
+                ClearTarget();
+                _leavingExplore = false;
+            }
+            if (!_target)
+            {
+                // Starting inside needs an actual exit first. Walk towards the ender until outside.
+                _leavingExplore = inside;
+                _target = inside ? plan.ender : plan.objectives.front().candidate;
+            }
+        }
         else if (!_target)
             _target = _stage == QuestPlanStage::Acquire ? plan.starter : plan.ender;
 
@@ -353,6 +376,12 @@ public:
                 TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=object spawn={} reason={}",
                     _guid, _data.questId, _target->guid, objectApproachRejection);
                 RetireTarget();
+            }
+            else if (_stage == QuestPlanStage::Explore)
+            {
+                if (_leavingExplore)
+                    return Fail("no-exit-on-explore-route");
+                _exploreArrived = getMSTime();
             }
             else if (_stage == QuestPlanStage::Acquire)
             {
@@ -479,7 +508,8 @@ private:
     {
         QuestSpawn destination = *_target;
         // The safety layer resolves creature entries. A gameobject is a fixed destination.
-        if (_stage == QuestPlanStage::Interact || (_stage == QuestPlanStage::TurnIn && destination.isGameObject))
+        if (_stage == QuestPlanStage::Interact || (_stage == QuestPlanStage::Explore && !_leavingExplore) ||
+            (_stage == QuestPlanStage::TurnIn && destination.isGameObject))
             destination.entry = 0;
         return destination;
     }
@@ -687,6 +717,8 @@ private:
     uint32 _wallStartedAt = 0, _deathAt = 0, _deaths = 0;
     uint32 _routeProgressAt = 0;
     float _routeX = 0, _routeY = 0, _routeZ = 0;
+    std::optional<uint32> _exploreArrived;
+    bool _leavingExplore = false;
     bool _routeObserved = false;
     uint32 _safetyAt = 0, _safetyDelay = 5000;
     bool _recovering = false;

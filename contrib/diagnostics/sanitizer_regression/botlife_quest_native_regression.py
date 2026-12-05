@@ -60,9 +60,10 @@ using uint8 = uint8_t;
 using int8 = int8_t;
 using namespace BotLife;
 #define QUEST_OBJECTIVES_COUNT 4
+#define MAX_QUEST_COUNTS 24
 '''
 enums = "\n".join(definition(quest_def, "enum " + name) + ";" for name in
-                  ("QuestFlags :", "QuestStatus :", "QuestObjectiveType"))
+                  ("QuestFlags :", "QuestSpecialFlags", "QuestStatus :", "QuestObjectiveType"))
 objective = definition(quest_def, "struct QuestObjective\n") + ";"
 mocks = r'''
 struct Quest
@@ -140,6 +141,18 @@ bool IsTravelTestEnabled() { return travel; }
 tests = r'''
 int main()
 {
+    Quest explore;
+    explore.flags = QUEST_FLAGS_COMPLETION_AREA_TRIGGER;
+    explore.special = QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT;
+    explore.objectives.push_back({99, 42, QUEST_OBJECTIVE_AREATRIGGER, 23, 0, 0, 0, {}, {}});
+    assert(Supported(explore, true) && !Supported(explore, false));
+    assert(RequiredAmount(explore.objectives.front()) == 1);
+    explore.objectives.front().StorageIndex = 24;
+    assert(!Supported(explore, true));
+    explore.objectives.front().StorageIndex = 0;
+    explore.special |= QUEST_SPECIAL_FLAGS_REPEATABLE;
+    assert(!Supported(explore, true));
+
     Quest delivery;
     QuestPlanData deliveryData{14267, "Delivery", QuestPlanReason::None, {}, {}, {}};
     Player courier;
@@ -285,7 +298,7 @@ with tempfile.TemporaryDirectory(prefix="botlife-quest-native-") as temp:
     cpp = pathlib.Path(temp) / "test.cpp"
     exe = pathlib.Path(temp) / "test"
     cpp.write_text(prefix + enums + objective + mocks + definition(native, "QuestObjectiveKind ObjectiveKind(") +
-                   definition(native, "bool Supported(") +
+                   definition(native, "uint32 RequiredAmount(") + definition(native, "bool Supported(") +
                    reader + definition(diagnostic, "void LoadQuestPlanConfig()") +
                    definition(diagnostic, "uint32_t GetQuestPlanBotGuid()") + tests)
     subprocess.run([compiler, "-std=c++20", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",

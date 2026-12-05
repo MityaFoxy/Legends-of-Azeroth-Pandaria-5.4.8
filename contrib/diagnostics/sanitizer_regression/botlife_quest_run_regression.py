@@ -149,7 +149,9 @@ struct Creature : WorldObject, DamageStats {
     bool hasInvolvedQuest(uint32) const override { return involved; } bool hasQuest(uint32) const { return offers; }
     float GetPositionX() const override { return x; } float GetPositionY() const override { return y; } float GetPositionZ() const override { return z; }
 };
+struct TestAreas { int const* LookupEntry(uint32) const { return &area; } int area = 1; } sAreaTriggerStore;
 struct Player : DamageStats {
+    bool IsInAreaTrigger(int const*) const { return false; }
     uint32 guid=6;
     Map map;
     Motion motion; Spline spline; Spline* movespline=&spline;

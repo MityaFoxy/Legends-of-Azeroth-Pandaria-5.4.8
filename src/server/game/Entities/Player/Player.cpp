@@ -18405,6 +18405,10 @@ static void SetExploreObjectiveBit(Player& player, uint16 slot, int8 storageInde
 
 void Player::SendQuestUpdateAddCreditSimple(Quest const* quest, QuestObjective const* objective)
 {
+    // Simple credit records a boolean objective in both the save and the quest log.
+    m_questObjectiveStatus[objective->ID] = 1;
+    MarkQuestObjectiveToSave(quest->GetQuestId(), objective->ID);
+
     WorldPacket data(SMSG_QUESTUPDATE_ADD_CREDIT_SIMPLE, 4 + 4 + 1);
     data << uint32(objective->ObjectID);
     data << uint32(quest->GetQuestId());

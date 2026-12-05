@@ -1,10 +1,18 @@
 #include "BotLifeQuestRun.h"
 #include "BotLifeQuestExecutor.h"
+#include "BotLifeConfig.h"
 #include "BotLifeQuestData.h"
 #include "BotLifeQuestRoster.h"
 
 #include "Config.h"
+#include "DBCStores.h"
 #include "Log.h"
+#include "MoveSpline.h"
+#include "ObjectAccessor.h"
+#include "ObjectMgr.h"
+#include "PlayerAreaTrigger.h"
+#include "Playerbots.h"
+#include "WorldSession.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 
@@ -12,6 +20,13 @@ namespace BotLife
 {
 namespace
 {
+struct ExploreRun
+{
+    uint32 botGuid, questId, areaId;
+    std::optional<uint32> outsideSpline;
+};
+
+std::optional<ExploreRun> exploreRun;
 bool enabled = false;
 std::map<uint32_t, uint32_t> roster;
 std::map<uint32_t, QuestPlanData> catalogs; // Startup-only, immutable during AI updates.
@@ -49,13 +64,55 @@ void InitializeQuestRunData()
     if (!enabled)
         return;
     catalogs.clear();
+    exploreRun.reset();
     for (auto const& [guid, quest] : roster)
     {
         auto const [it, inserted] = catalogs.try_emplace(quest);
         if (inserted)
             it->second = LoadQuestPlanData(quest, roster.size() == 1);
+        if (it->second.error == QuestPlanReason::None && it->second.HasExploreObjective())
+            exploreRun = ExploreRun{guid, quest, it->second.objectives.front().candidates.front().entry, std::nullopt};
         TC_LOG_WARN("server.loading", "BotLife one-shot QuestRun guid={} quest={} catalog={}; native acceptance, combat and turn-in enabled",
             guid, quest, ToString(it->second.error));
+    }
+}
+
+void ObserveQuestRunExplore()
+{
+    if (!exploreRun)
+        return;
+
+    // Run after the map updates, on the same world thread as ordinary area-trigger events.
+    auto& run = *exploreRun;
+    Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.botGuid));
+    PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+    auto const* area = sAreaTriggerStore.LookupEntry(run.areaId);
+    if (!IsEnabled() || !IsEligibleBot(run.botGuid) || !ai || ai->HasRealPlayerMaster() || ai->IsRealPlayer() ||
+        !bot->GetSession() || !bot->GetSession()->IsBot() || bot->GetSession()->isLogingOut() ||
+        !bot->IsInWorld() || bot->IsDuringRemoveFromWorld() || !bot->IsAlive() || bot->IsBeingTeleported() ||
+        bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() || !area || bot->GetMapId() != area->ContinentID ||
+        bot->GetQuestStatus(run.questId) != QUEST_STATUS_INCOMPLETE)
+    {
+        run.outsideSpline.reset();
+        return;
+    }
+
+    if (!bot->IsInAreaTrigger(area))
+    {
+        run.outsideSpline.reset();
+        if (!bot->movespline->Finalized())
+            run.outsideSpline = bot->movespline->GetId();
+        return;
+    }
+
+    bool const crossed = run.outsideSpline && *run.outsideSpline == bot->movespline->GetId();
+    run.outsideSpline.reset();
+    auto const* quests = sObjectMgr->GetQuestsForAreaTrigger(run.areaId);
+    if (crossed && quests && quests->count(run.questId))
+    {
+        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=area-entry trigger={} spline={} pos=({},{},{})",
+            run.botGuid, run.questId, run.areaId, bot->movespline->GetId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        ProcessPlayerAreaTrigger(bot, run.areaId, true);
     }
 }
 

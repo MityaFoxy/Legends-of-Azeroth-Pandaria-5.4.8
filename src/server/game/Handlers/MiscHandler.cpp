@@ -53,6 +53,7 @@
 #include "OutdoorPvP.h"
 #include "Pet.h"
 #include "Player.h"
+#include "PlayerAreaTrigger.h"
 #include "Realm.h"
 #include "SocialMgr.h"
 #include "Spell.h"
@@ -1010,13 +1011,13 @@ void WorldSession::HandleResurrectResponseOpcode(WorldPackets::Combat::Resurrect
 
 void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigger& packet)
 {
-    uint32 areaTriggerId = packet.AreaTriggerID;
-    uint8 entered = packet.Entered;
-    uint8 fromClient = packet.FromClient;
+    TC_LOG_DEBUG("network", "CMSG_AREATRIGGER. Trigger ID: {}, Entered: {}, From Client: {}",
+        packet.AreaTriggerID, uint8(packet.Entered), uint8(packet.FromClient));
+    ProcessPlayerAreaTrigger(GetPlayer(), packet.AreaTriggerID, packet.Entered);
+}
 
-    TC_LOG_DEBUG("network", "CMSG_AREATRIGGER. Trigger ID: {}, Entered: {}, From Client: {}", areaTriggerId, entered, fromClient);
-
-    Player* player = GetPlayer();
+void ProcessPlayerAreaTrigger(Player* player, uint32 areaTriggerId, bool entered)
+{
     if (player->IsInFlight())
     {
         TC_LOG_DEBUG("network", "HandleAreaTriggerOpcode: Player '{}' (GUID: {}) in flight, ignore Area Trigger ID:{}",
@@ -1059,8 +1060,8 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
                 {
                     player->AddQuest(quest, player);
                     player->PlayerTalkClass->SendQuestGiverQuestDetails(quest, player->GetGUID(), true, true);
-                    if (_player->CanCompleteQuest(quest->GetQuestId()))
-                        _player->CompleteQuest(quest->GetQuestId());
+                    if (player->CanCompleteQuest(quest->GetQuestId()))
+                        player->CompleteQuest(quest->GetQuestId());
                 }
             }
         }
@@ -1078,11 +1079,7 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
                         if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER)
                         {
                             if (!player->GetQuestObjectiveCounter(objective.ID))
-                            {
-                                player->m_questObjectiveStatus[objective.ID] = 1;
-                                player->MarkQuestObjectiveToSave(questId, objective.ID);
                                 player->SendQuestUpdateAddCreditSimple(quest, &objective);
-                            }
                             break;
                         }
                     }
@@ -1124,7 +1121,7 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
                 bg->HandleAreaTrigger(player, areaTriggerId, entered);
 
         if (OutdoorPvP* pvp = player->GetOutdoorPvP())
-            if (pvp->HandleAreaTrigger(_player, areaTriggerId, entered))
+            if (pvp->HandleAreaTrigger(player, areaTriggerId, entered))
                 return;
     }
 
@@ -1136,7 +1133,7 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
         return;
 
     bool teleported = false;
-    if (GetPlayer()->GetGroup() && GetPlayer()->GetGroup()->isLFGGroup() && GetPlayer()->GetMap()->IsDungeon() && at->target_mapId != GetPlayer()->GetMapId())
+    if (player->GetGroup() && player->GetGroup()->isLFGGroup() && player->GetMap()->IsDungeon() && at->target_mapId != player->GetMapId())
     {
         if (!sMapMgr->CanPlayerEnter(at->target_mapId, player, false))
         {
@@ -1144,13 +1141,13 @@ void WorldSession::HandleAreaTriggerOpcode(WorldPackets::AreaTrigger::AreaTrigge
             return;
         }
 
-        if (GetPlayer()->GetGroup()->GetMembersCount() == 1)
+        if (player->GetGroup()->GetMembersCount() == 1)
         {
-            GetPlayer()->RemoveFromGroup(GROUP_REMOVEMETHOD_LEAVE);
-            teleported = GetPlayer()->IsBeingTeleportedFar();
+            player->RemoveFromGroup(GROUP_REMOVEMETHOD_LEAVE);
+            teleported = player->IsBeingTeleportedFar();
         }
         else
-            teleported = GetPlayer()->TeleportToBGEntryPoint();
+            teleported = player->TeleportToBGEntryPoint();
     }
 
     if (!teleported)

@@ -63,6 +63,8 @@ public:
         }
     }
 
+    void OnUpdate(uint32 /*diff*/) override { BotLife::ObserveQuestRunExplore(); }
+
     void OnStartup() override
     {
         BotLife::InitializeScheduledQuestData();
