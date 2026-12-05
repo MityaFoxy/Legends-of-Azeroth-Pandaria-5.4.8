@@ -588,6 +588,18 @@ int main() {
       else assert(s.bot.rewards==0);
       assert(!s.ai.attacks && !NativeTravelMovement::moves);
     }
+    // A live NPC within interaction range can take the quest before any travel is issued.
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=96.9f;
+      s.start(); assert(s.tick()==ActivityResult::Completed);
+      assert(s.bot.rewards==1 && !NativeTravelMovement::moves);
+      assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1); }
+    // The spawn can walk away from its recorded location or be hidden by a wall.
+    for (bool blockedLos : {false,true}) {
+      Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=96.9f;
+      if (blockedLos) s.bot.los=false; else s.giver.x=115;
+      s.start(); assert(s.tick()==ActivityResult::Running);
+      assert(!s.bot.rewards && NativeTravelMovement::moves==1);
+    }
     // TurnIn safety waits are bounded, throttle checks and preserve COMPLETE.
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.enemy.x=70;
       QuestSafety::blockedTarget=10; QuestSafety::blocker=11; s.start(); s.tick(); s.tick();

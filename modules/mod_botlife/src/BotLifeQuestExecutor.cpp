@@ -251,9 +251,12 @@ public:
 
         if (!_target)
             return Fail("missing-target");
-        if (_stage == QuestPlanStage::TurnIn && _target->isGameObject && !_hunt.IsFighting() &&
-            FindReachableQuestEnder(bot, _data.questId, *_target))
-            return FinishTurnIn(bot);
+        if (_stage == QuestPlanStage::TurnIn && !_hunt.IsFighting())
+        {
+            char const* reason = nullptr;
+            if (FindReachableQuestEnder(bot, _data.questId, *_target, reason))
+                return FinishTurnIn(bot);
+        }
         _hunt.Safety().SetTarget(_stage == QuestPlanStage::Hunt ? _target->guid : 0);
         if (!_hunt.Safety().CanApproach(RouteTarget()) || (_travel.ControlsMovement() && !_hunt.Safety().RouteSafe()))
         {
