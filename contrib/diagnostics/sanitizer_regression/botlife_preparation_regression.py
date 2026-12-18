@@ -418,7 +418,14 @@ int main() {
       assert(!SafeThreatSegment(threats,{0,0,0},{100,0,0},0,&blocker) && blocker->spawn==4);
       assert(SafeThreatSegment(threats,{0,0,0},{10,0,0},0,&blocker) && !blocker);
       threats={{8,{0,0,0},10,true},{4,{0,0,0},10,true}};
-      assert(!SafeThreatSegment(threats,{0,0,0},{0,0,0},0,&blocker) && blocker->spawn==4); }
+      assert(!SafeThreatSegment(threats,{0,0,0},{0,0,0},0,&blocker) && blocker->spawn==4);
+      threats={{264076,{-113.02691f,-2007.2617f,91.666664f},20.5625f,true}};
+      assert(SafeThreatSegment(threats,{-97.49029f,-1998.0748f,91.84673f},
+          {-120,-2030,92},0,&blocker)); // Already inside, but moving away.
+      assert(!SafeThreatSegment(threats,{-97.49029f,-1998.0748f,91.84673f},
+          {-80,-1970,92},0,&blocker)); // A nearby route that moves deeper.
+      assert(!SafeThreatSegment(threats,{-97.49029f,-1998.0748f,91.84673f},
+          {-120,-2030,92},264076,&blocker)); }
     { Scene s; Creature mob; mob.guid=2; mob.x=70; mob.hostile=mob.attackable=true;
       s.bot.map.creatures[2]=&mob; s.safety.SetTarget(0);
       assert(s.safety.CanApproach({0,0,1,1,20,0,0})); // 50m standoff, no exemption.
