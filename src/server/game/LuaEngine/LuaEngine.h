@@ -423,11 +423,21 @@ class Eluna
 
         void Push(lua_State* L, Pet const* pet)
         {
+            if (!pet)
+            {
+                Push(L);
+                return;
+            }
             Push(L, pet->ToCreature());
         }
 
         void Push(lua_State* L, TempSummon const* summon)
         {
+            if (!summon)
+            {
+                Push(L);
+                return;
+            }
             Push(L, summon->ToCreature());
         }
 
