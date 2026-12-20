@@ -381,13 +381,17 @@ def alive(pid):
         return False
 
 
-def initial_population_ready(count, target, console):
+def initial_population_ready(count, target, *world_logs):
     # A crash leaves characters.online set until the next server clears it.
     # Only trust initial SQL population after THIS stage initialized its world.
-    if count < target or not console.exists():
+    if count < target:
         return False
-    with console.open(errors="replace") as log:
-        return any("World initialized in " in line for line in log)
+    for path in world_logs:
+        if path.is_file():
+            with path.open(errors="replace") as log:
+                if any("World initialized in " in line for line in log):
+                    return True
+    return False
 
 
 def log_size(directory):
@@ -1075,7 +1079,7 @@ def main():
                         sample("stage_sample", process.pid, args.run, count)
                         bg_state = None
                         if population_reached is None and initial_population_ready(
-                            count, target, stage / "Logs/console.log"
+                            count, target, stage / "Logs/Server.log", stage / "Logs/console.log"
                         ):
                             population_reached = time.monotonic()
                             event("population_ready", bots=target, pid=process.pid)
