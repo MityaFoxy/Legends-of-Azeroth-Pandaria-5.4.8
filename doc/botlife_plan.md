@@ -28,7 +28,13 @@ BotLife — выключенный по умолчанию модуль заня
   `mop-5.4.8-stabilization`; временная validation-ветка после деплоя удаляется,
   а SHA коммита и бинарника записываются в отчёт;
 - BotLife остаётся выключенным по умолчанию модулем в том же дереве; его
-  изменения не требуют отдельного цикла слияния с stabilization.
+  изменения не требуют отдельного цикла слияния с stabilization;
+- вид работы помечается в commit message областью (`feat(botlife)`, `fix(core)`,
+  `fix(world)`, `fix(playerbots)`, `test(...)`, `docs(...)`, `audit(world)`);
+- проверенные вехи отмечаются тегами `milestone/<дата>-<имя>`, завершённые и
+  архивные расследования/прототипы — тегами `archive/<вид>/<имя>`, исходники
+  production-отката — тегами `rollback/<имя>`; тег заменяет долгоживущую ветку
+  для сохранённой, но не влитой работы.
 
 Общие правила:
 
@@ -3182,3 +3188,44 @@ cooldown и переполнение хранилища; отсутствие з
   несколько последователей покрыты извлечённой ASan/UBSan-регрессией, а не
   отдельными живыми сценариями. Замер path-query/world-update и полный чистый
   soak не выполнялись. Production не изменялся.
+
+
+## Консолидация долгов и метки (2026-12-21)
+
+- Правило работы: короткие ветки от `mop-5.4.8-stabilization` → проверка →
+  squash/merge → удаление ветки; для типов работ используются области в
+  commit message и теги `milestone/*`, `archive/*`, `rollback/*`.
+- В стабилизацию интегрированы оставшиеся исправления из старых веток:
+  - `fix/playerbot-hands-gearscore` — слот рук в `_fillGearScoreData`;
+  - `fix/playerbot-berenton-combat` — отход от недоступных целей в открытом мире;
+  - `fix/playerbot-separation-melee-range` — расхождение союзников в AB не
+    реагирует на противников другой команды;
+  - `fix/eluna-mail-menu` — `Push` для отсутствующих `Pet`/`TempSummon` отдаёт
+    Lua `nil`, не разыменовывая nullptr (исправление mail menu уже было в PR-02);
+  - исправление soak-контроллера: признак `World initialized in` читается также
+    из `Server.log`, если консольный журнал уже ротирован/не содержит строку;
+  - `research/extensible-item-scoring` — прототип и README сохранены в
+    `contrib/research/item_instance_scoring`;
+  - PR-06 `audit/world-quest-content` — префлайт/постфлайт и три guarded
+    world-миграции с rollback и диагностическими тестами;
+  - `fix/botlife-justinic-acquire` — стационарные ориентиры прогулки, локальные
+    обходы для далёких NPC, история неудачных подходов к квестодателю и
+    проверка невалидных addon-аур перед smoke-входом. Остальные коммиты ветки
+    уже были в стабилизации; исходный WIP сохранён тегом
+    `archive/wip/botlife-justinic-acquire`.
+- PR-02-контракт награды и статических GO-квестодателей, `QuestGiverReference`,
+  Eluna `opt`, миграция невалидных аур и аудит callback-порядка сохранены в
+  `contrib/diagnostics/quest_reward_audit/`; старый audit-снимок —
+  `archive/audit/quest-reward-parity`.
+- Проверки после консолидации: `soak_controller_regression.py`,
+  `playerbot_gearscore_slots_regression.py`,
+  `untargetable_attacker_regression.py`, `battleground_test_regression.py`,
+  `eluna_null_summon_regression.py`, `eluna_mail_menu_regression.py`,
+  `elevator_follower_regression.py`, `botlife_quest_run_regression.py`,
+  `botlife_quest_selection_regression.cpp`, `botlife_scaffold_regression.py`,
+  `botlife_schedule_smoke_regression.py`, `botlife_preparation_regression.py`,
+  `botlife_lifecycle_regression` и прототип scoring PASS.
+- Открытые долги (не выдаются за закрытые): PR-04/PR-05 и ремонт логов ещё не
+  выкачены на production; world-миграции PR-06 не применены к production и
+  требуют in-game проверки фаз/воскрешения; восьмичасовой soak и полный чистый
+  soak/сборка после консолидации не проводились.
