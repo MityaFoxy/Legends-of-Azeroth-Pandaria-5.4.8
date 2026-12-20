@@ -389,6 +389,11 @@ struct Scene {
     ActivityResult tick(uint32 elapsed=1) { clockMs+=elapsed; return run->Update(ai,elapsed); }
 };
 int main() {
+    { Scene s; s.bot.snapshot.progress=QuestProgress::NotTaken;
+      QuestSpawn alternative{22,20,1,1,140,0,0}; s.data.starters.push_back(alternative);
+      s.run=MakeQuestExecutor(s.ai,s.data,alternative); s.run->Start(s.ai);
+      assert(s.tick()==ActivityResult::Running);
+      assert(NativeTravelMovement::lastTarget.x==140 && !s.bot.accepts); }
     {
         Scene s, s2;
         s2.bot.guid=7; eligible.insert(7);

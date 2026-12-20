@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 #include "Log.h"
 #include "Player.h"
@@ -36,7 +37,7 @@ ActivityType NextActivity(ActivityType activity)
 }
 
 ActivityContext::ActivityContext(ExecutorFactory factory, SingleRunFactory singleRun, NeedsReader needsReader)
-    : _factory(factory), _singleRun(singleRun), _needsReader(needsReader), _activity(ActivityType::Free), _elapsed(0), _active(false) { }
+    : _factory(std::move(factory)), _singleRun(singleRun), _needsReader(needsReader), _activity(ActivityType::Free), _elapsed(0), _active(false) { }
 
 ActivityContext::~ActivityContext() = default;
 

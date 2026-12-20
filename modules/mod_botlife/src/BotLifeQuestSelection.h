@@ -9,6 +9,31 @@
 
 namespace BotLife
 {
+// A retry concerns this character's approach to a particular quest starter.
+struct QuestStarterRoute
+{
+    uint32_t quest, spawn, map, instance, phase;
+    bool operator==(QuestStarterRoute const&) const = default;
+};
+
+class QuestAcquireHistory
+{
+public:
+    uint32_t Remaining(QuestStarterRoute const& route, double distance, uint32_t now) const;
+    uint32_t BudgetExpired(QuestStarterRoute const& route, double startDistance, double endDistance,
+        uint32_t now, uint32_t outingCooldownMs);
+    void Accepted(uint32_t quest);
+
+private:
+    struct Entry
+    {
+        QuestStarterRoute route;
+        double bestDistance;
+        uint32_t stalls = 0, at = 0, delay = 0;
+    };
+    std::vector<Entry> _entries;
+};
+
 struct ScheduledQuestCandidate
 {
     uint32_t questId = 0;

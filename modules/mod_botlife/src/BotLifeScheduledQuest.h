@@ -8,7 +8,7 @@ namespace BotLife
 void LoadScheduledQuestConfig();
 void InitializeScheduledQuestData();
 bool IsScheduledQuestEnabled();
-std::unique_ptr<ActivityExecutor> CreateScheduledExecutor(ActivityType activity, uint32_t duration);
+ActivityContext::ExecutorFactory CreateScheduledExecutorFactory();
 }
 
 #endif

@@ -8,5 +8,7 @@ namespace BotLife
 {
 // The immutable startup catalog must outlive its executor.
 std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data);
+std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data,
+    std::optional<QuestSpawn> const& starter);
 }
 #endif

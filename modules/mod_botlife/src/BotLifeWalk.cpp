@@ -8,12 +8,14 @@
 #include "GridNotifiersImpl.h"
 #include "Log.h"
 #include "Map.h"
+#include "MoveSpline.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 
 #include <algorithm>
 #include <list>
 #include <limits>
+#include <tuple>
 
 namespace BotLife
 {
@@ -45,24 +47,28 @@ public:
         std::list<Creature*> landmarks;
         Trinity::CreatureListSearcher<decltype(check)> searcher(_bot, landmarks, check);
         Cell::VisitAllObjects(_bot, searcher, 100); // Loaded grids only; once per activity.
-        auto rank = [seed = _bot->GetGUID().GetCounter()](uint32_t spawn)
+        auto rank = [seed = _bot->GetGUID().GetCounter()](Creature const* npc)
         {
+            uint32_t const spawn = npc->GetSpawnId();
             uint32_t value = spawn ^ seed;
             value ^= value >> 16;
             value *= 0x7feb352du;
             value ^= value >> 15;
-            return value;
+            // A paused patrol can move away before arrival. Prefer a standing
+            // landmark, then a paused patrol, before an NPC already in motion.
+            return std::tuple{!npc->movespline->Finalized(), npc->GetDefaultMovementType() != IDLE_MOTION_TYPE,
+                value, spawn};
         };
-        landmarks.sort([&rank](Creature* left, Creature* right)
+        landmarks.sort([&rank](Creature const* left, Creature const* right)
         {
-            uint32_t const a = rank(left->GetSpawnId()), b = rank(right->GetSpawnId());
-            return a == b ? left->GetSpawnId() < right->GetSpawnId() : a < b;
+            return rank(left) < rank(right);
         });
         uint32_t checked = 0;
         for (Creature* npc : landmarks)
         {
-            if (++checked > 8)
+            if (checked == 8)
                 break; // Bound expensive path/safety queries, even in crowded towns.
+            ++checked;
             QuestSpawn candidate{npc->GetSpawnId(), npc->GetEntry(), _bot->GetMapId(), npc->GetPhaseMask(),
                 npc->GetPositionX(), npc->GetPositionY(), npc->GetPositionZ()};
             if (!_safety->CanApproach(candidate))
@@ -75,10 +81,13 @@ public:
             TravelLimits limits;
             limits.timeoutMs = _duration;
             _travel->Start(_target, limits);
-            TC_LOG_INFO("playerbots.botlife", "BotLife walk guid={} event=start landmark={} budget_ms={}",
-                _bot->GetGUID().GetCounter(), candidate.guid, _duration);
+            TC_LOG_INFO("playerbots.botlife", "BotLife walk guid={} event=start landmark={} budget_ms={} default_motion={} moving={}",
+                _bot->GetGUID().GetCounter(), candidate.guid, _duration, uint32_t(npc->GetDefaultMovementType()),
+                !npc->movespline->Finalized());
             return;
         }
+        TC_LOG_INFO("playerbots.botlife", "BotLife walk guid={} event=search-exhausted candidates={} checked={}",
+            _bot->GetGUID().GetCounter(), landmarks.size(), checked);
         End(ActivityResult::Failed, "no-safe-local-landmark");
     }
 
@@ -132,7 +141,12 @@ private:
         float const dx = npc->GetPositionX() - _landmark.x;
         float const dy = npc->GetPositionY() - _landmark.y;
         float const dz = npc->GetPositionZ() - _landmark.z;
-        return dx * dx + dy * dy + dz * dz <= 4.0f; // Moving NPCs are not chased.
+        float const distanceSq = dx * dx + dy * dy + dz * dz;
+        if (distanceSq <= 4.0f)
+            return true;
+        TC_LOG_INFO("playerbots.botlife", "BotLife walk guid={} event=landmark-moved landmark={} distance_sq={}",
+            _bot->GetGUID().GetCounter(), _landmark.guid, distanceSq);
+        return false;
     }
     ActivityResult End(ActivityResult result, char const* reason)
     {

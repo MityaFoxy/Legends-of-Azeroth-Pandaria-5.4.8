@@ -27,8 +27,8 @@ namespace
 class QuestExecutor final : public ActivityExecutor
 {
 public:
-    QuestExecutor(PlayerbotAI& ai, QuestPlanData const& data)
-        : _data(data), _hunt(ai), _movement(ai, [this] { return _hunt.Safety().RouteSafe(); }),
+    QuestExecutor(PlayerbotAI& ai, QuestPlanData const& data, std::optional<QuestSpawn> const& starter)
+        : _data(data), _scheduledStarter(starter), _hunt(ai), _movement(ai, [this] { return _hunt.Safety().RouteSafe(); }),
           _travel(_movement), _preparation(ai, _hunt.Safety()), _clearance(ai, _hunt) { }
     ActivityType GetType() const override { return ActivityType::Quest; }
     void Start(PlayerbotAI& ai) override
@@ -272,7 +272,12 @@ public:
             }
         }
         else if (!_target)
-            _target = _stage == QuestPlanStage::Acquire ? plan.starter : plan.ender;
+        {
+            if (_stage == QuestPlanStage::Acquire)
+                _target = _scheduledStarter ? _scheduledStarter : plan.starter;
+            else
+                _target = plan.ender;
+        }
 
         if (!_target)
             return Fail("missing-target");
@@ -705,6 +710,7 @@ private:
         return _result = ActivityResult::Failed;
     }
     QuestPlanData const& _data;
+    std::optional<QuestSpawn> _scheduledStarter;
     QuestHunt _hunt;
     NativeTravelMovement _movement;
     TravelExecutor _travel;
@@ -741,8 +747,14 @@ private:
 };
 }
 
+std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data,
+    std::optional<QuestSpawn> const& starter)
+{
+    return std::make_unique<QuestExecutor>(ai, data, starter);
+}
+
 std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data)
 {
-    return std::make_unique<QuestExecutor>(ai, data);
+    return MakeQuestExecutor(ai, data, std::nullopt);
 }
 }

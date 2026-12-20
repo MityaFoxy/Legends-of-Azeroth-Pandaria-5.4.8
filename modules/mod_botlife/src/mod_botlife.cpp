@@ -25,7 +25,7 @@ namespace
 {
 std::unique_ptr<PlayerbotAIExtension> CreateBotLifeExtension()
 {
-    return std::make_unique<BotLife::ActivityContext>(&BotLife::CreateScheduledExecutor,
+    return std::make_unique<BotLife::ActivityContext>(BotLife::CreateScheduledExecutorFactory(),
         BotLife::IsTravelTestEnabled() ? &BotLife::CreateTravelTestExecutor :
         BotLife::IsQuestRunEnabled() ? &BotLife::CreateQuestRunExecutor :
         BotLife::IsQuestAcquireEnabled() ? &BotLife::CreateQuestAcquireExecutor :
