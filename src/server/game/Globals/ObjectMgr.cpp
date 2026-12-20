@@ -680,8 +680,8 @@ void ObjectMgr::LoadCreatureTemplateAddons()
         creatureAddon.meleeAnimKit      = fields[11].GetUInt16();
 
         Tokenizer tokens(fields[12].GetString(), ' ');
-        uint8 i = 0;
-        creatureAddon.auras.resize(tokens.size());
+        creatureAddon.auras.clear();
+        creatureAddon.auras.reserve(tokens.size());
         for (Tokenizer::const_iterator itr = tokens.begin(); itr != tokens.end(); ++itr)
         {
             SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(uint32(atol(*itr)));
@@ -700,7 +700,7 @@ void ObjectMgr::LoadCreatureTemplateAddons()
                 continue;
             }
 
-            creatureAddon.auras[i++] = spellInfo->Id;
+            creatureAddon.auras.push_back(spellInfo->Id);
         }
 
         if (creatureAddon.mount)
@@ -1174,8 +1174,8 @@ void ObjectMgr::LoadCreatureAddons()
         creatureAddon.meleeAnimKit            = fields[12].GetUInt16();
 
         Tokenizer tokens(fields[13].GetString(), ' ');
-        uint8 i = 0;
-        creatureAddon.auras.resize(tokens.size());
+        creatureAddon.auras.clear();
+        creatureAddon.auras.reserve(tokens.size());
         for (Tokenizer::const_iterator itr = tokens.begin(); itr != tokens.end(); ++itr)
         {
             SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(uint32(atol(*itr)));
@@ -1194,7 +1194,7 @@ void ObjectMgr::LoadCreatureAddons()
                 continue;
             }
 
-            creatureAddon.auras[i++] = spellInfo->Id;
+            creatureAddon.auras.push_back(spellInfo->Id);
         }
 
         if (creatureAddon.mount)
