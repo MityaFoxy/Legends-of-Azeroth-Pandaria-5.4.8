@@ -5731,14 +5731,36 @@ void Spell::EffectResurrectPet(SpellEffIndex /*effIndex*/)
         return;
 
     Player* player = m_caster->ToPlayer();
-    if (!player)
+    if (!player || damage < 0 || player->GetVehicle())
         return;
 
     Pet* pet = player->GetPet();
-    if (!pet || pet->IsAlive())
-        return;
+    if (!pet && player->GetClass() == CLASS_HUNTER &&
+        !player->IsBeingTeleported() && player->IsInWorld() && !player->GetPetGUID() &&
+        !player->IsPetNeedBeTemporaryUnsummoned())
+    {
+        uint32 const petId = player->GetCurrentPetId();
+        if (!petId)
+            return;
+        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_PET_BY_ID);
+        stmt->setUInt32(0, player->GetGUID().GetCounter());
+        stmt->setUInt32(1, petId);
+        PreparedQueryResult result = CharacterDatabase.Query(stmt);
+        if (!result || result->Fetch()[10].GetUInt32() != 0 || result->Fetch()[15].GetUInt8() != HUNTER_PET ||
+            player->GetCurrentPetId() != petId || player->GetPetGUID())
+            return;
 
-    if (damage < 0)
+        Pet* stored = new Pet(player);
+        if (!stored->LoadPetFromDB(PET_LOAD_BY_ID, petId))
+        {
+            delete stored;
+            return;
+        }
+        pet = player->GetPet();
+        if (pet && player->GetTemporaryUnsummonedPetNumber() == petId)
+            player->SetTemporaryUnsummonedPetNumber(0);
+    }
+    if (!pet || pet->IsAlive())
         return;
 
     float x, y, z;
