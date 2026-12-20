@@ -2,6 +2,7 @@
 #include "BotLifeQuestObject.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <string>
 
@@ -20,6 +21,8 @@ namespace
 {
 QuestObjectiveKind ObjectiveKind(uint8 type)
 {
+    if (type == QUEST_OBJECTIVE_AREATRIGGER)
+        return QuestObjectiveKind::Explore;
     if (type == QUEST_OBJECTIVE_ITEM)
         return QuestObjectiveKind::Loot;
     if (type == QUEST_OBJECTIVE_GAMEOBJECT)
@@ -27,18 +30,33 @@ QuestObjectiveKind ObjectiveKind(uint8 type)
     return QuestObjectiveKind::Kill;
 }
 
+uint32 RequiredAmount(QuestObjective const& objective)
+{
+    return objective.Type == QUEST_OBJECTIVE_AREATRIGGER ? 1 : uint32(objective.Amount);
+}
+
 bool Supported(Quest const& quest, bool allowSoloObjective = false)
 {
-    // Stage 4 deliberately excludes event, timed, repeatable, scripted and item-use quests.
-    uint32 const unsupportedFlags = QUEST_FLAGS_COMPLETION_AREA_TRIGGER | QUEST_FLAGS_TRACKING_EVENT |
+    bool const explore = allowSoloObjective && quest.GetObjectives().size() == 1 &&
+        quest.GetObjectives().front().Type == QUEST_OBJECTIVE_AREATRIGGER;
+    uint32 const unsupportedFlags = QUEST_FLAGS_TRACKING_EVENT |
         QUEST_FLAGS_DAILY | QUEST_FLAGS_WEEKLY | QUEST_FLAGS_AUTO_COMPLETE | QUEST_FLAGS_AUTO_ACCEPT |
         QUEST_FLAGS_AUTO_SUBMIT | QUEST_FLAGS_AUTO_TAKE | QUEST_FLAGS_FLAGS_PVP;
-    if (quest.IsUnavailable() || quest.IsTurnIn() || quest.IsSeasonal() || quest.GetSpecialFlags() ||
+    if (quest.IsUnavailable() || quest.IsTurnIn() || quest.IsSeasonal() ||
+        (explore ? quest.GetSpecialFlags() != QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT :
+            (quest.GetSpecialFlags() || (quest.GetFlags() & QUEST_FLAGS_COMPLETION_AREA_TRIGGER))) ||
         (quest.GetFlags() & unsupportedFlags) || quest.GetFlagsEx() || quest.GetLimitTime() ||
         quest.GetSrcItemId() || quest.GetSrcSpell() || quest.GetScriptId() ||
         quest.GetSuggestedPlayers() > 1 || quest.GetQuestInfoID() != 0 || // No special QuestInfo category.
         quest.GetObjectives().size() > QUEST_OBJECTIVES_COUNT)
         return false;
+    if (explore)
+    {
+        QuestObjective const& objective = quest.GetObjectives().front();
+        return objective.ID && !objective.ObjectID && !objective.Flags &&
+            (objective.Amount == 0 || objective.Amount == 1) &&
+            objective.StorageIndex >= 0 && objective.StorageIndex < MAX_QUEST_COUNTS;
+    }
     std::set<uint32> ids;
     std::set<int8> slots;
     for (QuestObjective const& objective : quest.GetObjectives())
@@ -50,6 +68,28 @@ bool Supported(Quest const& quest, bool allowSoloObjective = false)
             !slots.insert(objective.StorageIndex).second)
             return false;
     return true;
+}
+
+bool LoadExploreCandidate(QuestPlanData& data)
+{
+    // This core relates quests to trigger IDs, independently of the objective's ObjectID.
+    auto& candidates = data.objectives.front().candidates;
+    for (uint32 id = 0; id < sAreaTriggerStore.GetNumRows(); ++id)
+    {
+        auto const* quests = sObjectMgr->GetQuestsForAreaTrigger(id);
+        if (!quests || !quests->count(data.questId))
+            continue;
+        AreaTriggerEntry const* area = sAreaTriggerStore.LookupEntry(id);
+        MapEntry const* map = area ? sMapStore.LookupEntry(area->ContinentID) : nullptr;
+        if (!candidates.empty() || !map || map->Instanceable() || area->ShapeType != 0 ||
+            !std::isfinite(area->Radius) || area->Radius <= 0 ||
+            area->PhaseID || area->PhaseGroupID || area->PhaseUseFlags ||
+            !Trinity::IsValidMapCoord(area->Pos.X, area->Pos.Y, area->Pos.Z) ||
+            sObjectMgr->GetAreaTrigger(id) || sObjectMgr->IsTavernAreaTrigger(id) || sObjectMgr->GetQuestGiverForAreaTrigger(id))
+            return false;
+        candidates.push_back({id, id, area->ContinentID, ~uint32(0), area->Pos.X, area->Pos.Y, area->Pos.Z});
+    }
+    return !candidates.empty();
 }
 
 void LoadObjectCandidates(QuestPlanData& data)
@@ -100,7 +140,9 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
     if (!Supported(*quest, allowSoloObjective))
         return data;
     for (QuestObjective const& objective : quest->GetObjectives())
-        data.objectives.push_back({objective.ID, uint32(objective.ObjectID), uint32(objective.Amount), {}, ObjectiveKind(objective.Type)});
+        data.objectives.push_back({objective.ID, uint32(objective.ObjectID), RequiredAmount(objective), {}, ObjectiveKind(objective.Type)});
+    if (data.HasExploreObjective() && !LoadExploreCandidate(data))
+        return data;
     if (data.HasObjectObjective())
     {
         LoadObjectCandidates(data);
@@ -144,7 +186,7 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
             } while (drops->NextRow());
         }
     }
-    else if (!data.objectives.empty() && !data.HasObjectObjective())
+    else if (!data.objectives.empty() && !data.HasObjectObjective() && !data.HasExploreObjective())
     {
         // Native KillCredit aliases need not have a spawn of their own.
         for (auto const& [entry, creature] : *sObjectMgr->GetCreatureTemplates())
@@ -255,7 +297,7 @@ QuestPlayerSnapshot ReadQuestPlayer(QuestPlanData const& data, Player& player)
         return snapshot;
     Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
     // No retained core pointers, and fail closed if objectives were reloaded.
-    if (!quest || !Supported(*quest, data.HasLootObjective() || data.HasObjectObjective()) ||
+    if (!quest || !Supported(*quest, data.HasLootObjective() || data.HasObjectObjective() || data.HasExploreObjective()) ||
         quest->GetObjectives().size() != data.objectives.size())
     {
         snapshot.eligibility = QuestPlanReason::CatalogChanged;
@@ -266,7 +308,7 @@ QuestPlayerSnapshot ReadQuestPlayer(QuestPlanData const& data, Player& player)
         QuestObjective const& objective = quest->GetObjectives()[i];
         QuestObjectiveData const& cached = data.objectives[i];
         if (ObjectiveKind(objective.Type) != cached.kind || objective.ID != cached.id ||
-            uint32(objective.ObjectID) != cached.entry || uint32(objective.Amount) != cached.amount)
+            uint32(objective.ObjectID) != cached.entry || RequiredAmount(objective) != cached.amount)
         {
             snapshot.eligibility = QuestPlanReason::CatalogChanged;
             return snapshot;

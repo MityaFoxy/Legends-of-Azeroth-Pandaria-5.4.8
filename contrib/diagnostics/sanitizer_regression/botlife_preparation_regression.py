@@ -290,12 +290,28 @@ int main() {
       assert(s.safety.CanApproach({3,10,1,1,11,0,0})); }
     { Scene s; defeatAreas.push_back({1,2,1,{50,0,0}}); s.bot.z=5;
       assert(s.safety.CanApproach({3,10,1,1,100,0,5})); } // Separate floor.
+    { Scene s; Creature mob; mob.guid=2; mob.x=5; mob.hostile=mob.attackable=true;
+      s.bot.map.creatures[2]=&mob; PathGenerator::available=PathGenerator::straight=true;
+      std::optional<QuestSpawn> retreat;
+      for(int stage=0;stage<5 && !retreat;++stage) {
+        retreat=s.safety.FindDetour({3,10,1,1,100,0,0}); clockMs+=5000;
+      }
+      assert(retreat && retreat->x<0); } // Duplicate origin must not veto an escape path.
+    { Scene s; Creature goalMob; goalMob.guid=2; goalMob.x=15; goalMob.y=5;
+      goalMob.hostile=goalMob.attackable=true;
+      Creature backMob=goalMob; backMob.guid=4; backMob.x=-15; backMob.y=0;
+      s.bot.map.creatures[2]=&goalMob; s.bot.map.creatures[4]=&backMob;
+      PathGenerator::available=PathGenerator::straight=true; PathGenerator::rejectContinuation=true;
+      QuestSpawn goal{3,10,1,1,100,0,0};
+      for(int stage=0;stage<4;++stage) { assert(!s.safety.FindDetour(goal) && s.safety.DetourPending()); clockMs+=5000; }
+      auto route=s.safety.FindDetour(goal);
+      assert(route && route->y<0 && !s.safety.DetourPending()); } // Both goal and direct-retreat sides blocked.
     { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
       s.bot.map.creatures[2]=&mob; PathGenerator::available=PathGenerator::straight=true;
       PathGenerator::rejectContinuation=true; QuestSpawn goal{3,10,1,1,100,0,0};
       for(int stage=0;stage<4;++stage) { assert(!s.safety.FindDetour(goal)); clockMs+=5000; }
       auto retreat=s.safety.FindDetour(goal);
-      assert(retreat && retreat->x<0 && !s.safety.DetourPending()); }
+      assert(retreat && retreat->x>0 && std::abs(retreat->y)>0 && !s.safety.DetourPending()); }
     { Scene s; Creature mob; mob.guid=2; mob.x=50; mob.hostile=mob.attackable=true;
       s.bot.map.creatures[2]=&mob; QuestSpawn goal{3,10,1,1,100,0,0};
       PathGenerator::available=PathGenerator::straight=true;
@@ -418,7 +434,18 @@ int main() {
       assert(!SafeThreatSegment(threats,{0,0,0},{100,0,0},0,&blocker) && blocker->spawn==4);
       assert(SafeThreatSegment(threats,{0,0,0},{10,0,0},0,&blocker) && !blocker);
       threats={{8,{0,0,0},10,true},{4,{0,0,0},10,true}};
-      assert(!SafeThreatSegment(threats,{0,0,0},{0,0,0},0,&blocker) && blocker->spawn==4); }
+      assert(!SafeThreatSegment(threats,{0,0,0},{0,0,0},0,&blocker) && blocker->spawn==4);
+      threats={{264076,{-113.02691f,-2007.2617f,91.666664f},20.5625f,true}};
+      assert(!SafeThreatSegment(threats,{-97.49029f,-1998.0748f,91.84673f},
+          {-120,-2030,92},0,&blocker)); // Initially moves closer despite ending farther away.
+      assert(SafeThreatSegment(threats,{-97.49029f,-1998.0748f,91.84673f},
+          {-80,-1970,92},0,&blocker) && !blocker); // Distance increases throughout.
+      assert(SafeThreatSegment(threats,{-97.49029f,-1998.0748f,91.84673f},
+          {-120,-2030,92},264076,&blocker)); // Selected opponent is assessed separately.
+      threats={{1,{0,0,0},10,true},{2,{20,0,0},5,true}};
+      assert(!SafeThreatSegment(threats,{5,0,0},{25,0,0},0,&blocker) && blocker->spawn==2);
+      assert(SafeThreatSegment(threats,{5,0,0},{5,20,0},0,&blocker) && !blocker);
+      assert(!SafeThreatSegment(threats,{5,0,0},{5,0,0},0,&blocker)); }
     { Scene s; Creature mob; mob.guid=2; mob.x=70; mob.hostile=mob.attackable=true;
       s.bot.map.creatures[2]=&mob; s.safety.SetTarget(0);
       assert(s.safety.CanApproach({0,0,1,1,20,0,0})); // 50m standoff, no exemption.

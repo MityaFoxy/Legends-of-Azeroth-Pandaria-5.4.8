@@ -22,6 +22,7 @@ public:
     void Cancel();
     bool Active() const { return _target.has_value(); }
     bool Attempted(uint32_t blocker) const { return _attempted.count(blocker); }
+    bool Cleared(uint32_t blocker) const { return _cleared.count(blocker); }
     bool HoldsNonCombat() const { return Active() && !_engaged; }
     bool ControlsMovement() const { return _travel.ControlsMovement(); }
 private:
@@ -34,6 +35,7 @@ private:
     std::optional<QuestSpawn> _target;
     QuestSpawn _stagingPoint{};
     std::unordered_set<uint32_t> _attempted;
+    std::unordered_set<uint32_t> _cleared;
     uint32_t _engagedAt = 0, _checkedAt = 0;
     bool _engaged = false, _combatStarted = false, _checked = false, _staging = false, _triedEngagementApproach = false;
 };

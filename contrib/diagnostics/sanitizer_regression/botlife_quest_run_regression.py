@@ -16,6 +16,10 @@ def body(name):
 production = "\n".join(body(name) for name in ("BotLifeQuestExecutor.cpp", "BotLifeQuestHunt.cpp", "BotLifeQuestTurnIn.cpp", "BotLifeRouteClearance.cpp"))
 for forbidden in ("CompleteQuest(", "KilledMonster", "SetQuestStatus(", "TeleportTo(", "WorldDatabase", "CharacterDatabase", "RemoveActiveQuest(", "ResurrectPlayer(", "BuildPlayerRepop(", "RepopAtGraveyard("):
     assert forbidden not in production, forbidden
+for forbidden in ("AreaExploredOrEventHappens(", "SendQuestUpdateAddCreditSimple(", "QuestObjectiveSatisfy(",
+                  "MarkQuestObjectiveToSave(", "m_questObjectiveStatus", "SetQuestSlotState(", "CompleteQuest(",
+                  "TeleportTo(", "SetQuestStatus("):
+    assert forbidden not in body("BotLifeQuestRun.cpp") + body("BotLifeQuestExecutor.cpp"), forbidden
 assert production.count("bot.RewardQuest(") == 1
 assert "AiPlayerbot.BotLife.QuestRun.Enabled = 0" in (module.parent / "config/botlife.conf.dist").read_text()
 
@@ -64,7 +68,7 @@ struct DamageStats {
     }
 };
 struct Motion { uint32 type=0; uint32 GetCurrentMovementGeneratorType() const { return type; } };
-struct Spline { bool done=true; bool Finalized() const { return done; } };
+struct Spline { uint32 id=1; uint32 GetId() const { return id; } bool done=true; bool Finalized() const { return done; } };
 enum QuestStatus { QUEST_STATUS_NONE, QUEST_STATUS_INCOMPLETE, QUEST_STATUS_COMPLETE, QUEST_STATUS_FAILED, QUEST_STATUS_REWARDED };
 struct Quest {
     bool party=false; uint32 choices=0,package=0;
@@ -73,6 +77,8 @@ struct Quest {
     uint32 GetQuestPackageID() const { return package; }
 };
 struct Manager {
+    std::set<uint32> quests{42};
+    auto const* GetQuestsForAreaTrigger(uint32 id) const { return id==7 ? &quests : nullptr; }
     Quest quest; bool missing=false,broken=false;
     Quest const* GetQuestTemplate(uint32) { return missing ? nullptr : &quest; }
     bool IsBrokenQuest(uint32) { return broken; }
@@ -118,7 +124,8 @@ struct GameObject : WorldObject {
     float GetPositionZ() const override { return z; }
     bool IsAtInteractDistance(Player*) const { return near; }
 };
-struct Guid { uint32 value=0; uint32 GetCounter() const { return value; } };
+enum class HighGuid { Player };
+struct Guid { template<HighGuid> static Guid Create(uint32 id) { return {id}; } uint32 value=0; uint32 GetCounter() const { return value; } };
 using ObjectGuid=Guid;
 struct Map {
     std::unordered_map<uint32,Creature*> creatures;
@@ -149,7 +156,19 @@ struct Creature : WorldObject, DamageStats {
     bool hasInvolvedQuest(uint32) const override { return involved; } bool hasQuest(uint32) const { return offers; }
     float GetPositionX() const override { return x; } float GetPositionY() const override { return y; } float GetPositionZ() const override { return z; }
 };
+struct TestArea { uint32 ContinentID = 1; };
+struct TestAreas { TestArea area; TestArea const* LookupEntry(uint32) const { return &area; } } sAreaTriggerStore;
+struct TestSession { bool bot=true, logout=false; bool IsBot() const { return bot; } bool isLogingOut() const { return logout; } };
 struct Player : DamageStats {
+    bool inside=false, teleport=false;
+    TestSession session;
+    TestSession* GetSession() { return &session; }
+    bool IsInAreaTrigger(TestArea const*) const { return inside; }
+    bool IsAlive() const { return health>0; }
+    bool IsBeingTeleported() const { return teleport; }
+    bool IsInFlight() const { return false; }
+    bool GetTransport() const { return false; }
+    bool GetVehicle() const { return false; }
     uint32 guid=6;
     Map map;
     Motion motion; Spline spline; Spline* movespline=&spline;
@@ -217,9 +236,25 @@ struct MockContext {
 struct PlayerbotAI {
     Player* bot; uint32 state=0,attacks=0;
     MockContext context;
+    bool HasRealPlayerMaster() const { return false; }
+    bool IsRealPlayer() const { return false; }
     void ChangeEngine(uint32 s) { state=s; }
     Player* GetBot() { return bot; } uint32 GetState() const { return state; }
 };
+PlayerbotAI* connectedAI=nullptr; PlayerbotAI* connectedAI2=nullptr;
+namespace ObjectAccessor {
+    Player* FindConnectedPlayer(Guid guid) {
+      if(connectedAI && guid.value==connectedAI->bot->guid) return connectedAI->bot;
+      return connectedAI2 && guid.value==connectedAI2->bot->guid ? connectedAI2->bot : nullptr; }
+}
+PlayerbotAI* GET_PLAYERBOT_AI(Player* bot) {
+    if(connectedAI && bot==connectedAI->bot) return connectedAI;
+    return connectedAI2 && bot==connectedAI2->bot ? connectedAI2 : nullptr; }
+uint32 areaEvents=0;
+void ProcessPlayerAreaTrigger(Player* bot, uint32 id, bool entered) {
+    assert(bot->inside && entered && id==7);
+    ++areaEvents;
+}
 class AttackAction {
 protected:
     PlayerbotAI* botAI; Player* bot; MockContext* context;
@@ -232,6 +267,7 @@ bool ProvisionMissingEquipment(PlayerbotAI&, char const*&) { return true; }
 bool allowed=true;
 std::set<uint32> eligible{6};
 bool IsOnlyEligibleBot(uint32 guid) { return allowed && guid==6; }
+bool IsEnabled() { return true; }
 bool IsEligibleBot(uint32 guid) { return allowed && eligible.count(guid); }
 uint32 EligibleBotCount() { return allowed ? eligible.size() : 0; }
 char const* ToString(InterruptReason) { return "cancelled"; }
@@ -353,6 +389,41 @@ struct Scene {
     ActivityResult tick(uint32 elapsed=1) { clockMs+=elapsed; return run->Update(ai,elapsed); }
 };
 int main() {
+    {
+        Scene s, s2;
+        s2.bot.guid=7; eligible.insert(7);
+        connectedAI=&s.ai; connectedAI2=&s2.ai;
+        exploreRuns={ExploreRun{6,42,7,std::nullopt},ExploreRun{7,42,7,std::nullopt}};
+        s.bot.inside=true; s2.bot.inside=true;
+        ObserveQuestRunExplore(); // Login inside.
+        assert(areaEvents==0);
+        s.bot.inside=false; s2.bot.inside=false;
+        s.bot.spline.done=false; s2.bot.spline.done=false;
+        ObserveQuestRunExplore();
+        ++s.bot.spline.id;
+        s.bot.inside=true;
+        ObserveQuestRunExplore(); // Replacement movement.
+        assert(areaEvents==0);
+        s.bot.inside=false;
+        ObserveQuestRunExplore();
+        s.bot.inside=true;
+        ObserveQuestRunExplore();
+        ObserveQuestRunExplore();
+        assert(areaEvents==1); // Exactly one native event for an observed crossing.
+        s2.bot.inside=true;
+        ObserveQuestRunExplore();
+        assert(areaEvents==2); // Independent second-bot crossing.
+        s.bot.inside=false;
+        ObserveQuestRunExplore();
+        s.bot.teleport=true;
+        ObserveQuestRunExplore();
+        s.bot.teleport=false;
+        s.bot.inside=true;
+        ObserveQuestRunExplore();
+        assert(areaEvents==2);
+        connectedAI=connectedAI2=nullptr;
+        exploreRuns.clear();
+    }
     { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
       assert(clear.Start(11)); assert(clear.Update(1)==ClearanceResult::Running && s.ai.attacks==1);
       clockMs+=29999; assert(clear.Update(1)==ClearanceResult::Running && s.bot.victim);
@@ -413,6 +484,17 @@ int main() {
       QuestSafety::blockedTarget=QuestSafety::blocker=0;
       s.enemy.x=50; s.enemy.y=50; s.tick();
       assert(s.ai.attacks==1 && s.bot.victim==&s.enemy); }
+    // Reaching a detour waypoint renews the bounded consecutive search budget.
+    { Scene s; QuestSafety::blockedTarget=11; QuestSafety::blocker=12; s.start();
+      for(int i=0;i<9;++i) {
+        int moves=NativeTravelMovement::moves;
+        QuestSafety::offerDetour=true; s.tick();
+        if(NativeTravelMovement::moves==moves) s.tick();
+        assert(NativeTravelMovement::moves==moves+1 && s.run->ControlsMovement());
+        s.bot.snapshot.x=50; s.bot.snapshot.y=50; s.tick();
+        s.bot.snapshot.x=0; s.bot.snapshot.y=0;
+      }
+      assert(!s.ai.attacks && s.bot.snapshot.counters.empty()); }
     // Admission uses only facts that are stable before combat. Playerbots owns
     // actual damage, spells, pets, movement and target execution after handoff.
     { Scene s; QuestHunt hunt(s.ai);
@@ -434,7 +516,9 @@ int main() {
       clear.Pause(); assert(clear.Update(1)==ClearanceResult::Running && s.ai.attacks==1);
       s.enemy.alive=false; s.bot.victim=nullptr; s.ai.state=0;
       assert(clear.Update(1)==ClearanceResult::Finished && !clear.Active());
-      s.enemy.alive=true; clockMs+=5000; assert(clear.Attempted(11) && !clear.Start(11));
+      s.enemy.alive=true; clockMs+=5000;
+      assert(clear.Attempted(11) && clear.Cleared(11) && clear.Start(11)); clear.Cancel();
+      assert(!clear.Attempted(11) && !clear.Cleared(11));
       assert(s.bot.snapshot.counters.empty() && !s.bot.accepts && !s.bot.rewards); }
     { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
       s.enemy.x=40; assert(clear.Start(11)); assert(clear.Update(1)==ClearanceResult::Running);
@@ -611,6 +695,13 @@ int main() {
       assert(s.run->ControlsMovement() && NativeTravelMovement::lastTarget.x==100);
       s.bot.snapshot.x=100; assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1 && !s.bot.accepts);
       assert(s.bot.snapshot.counters.empty()); }
+    // Long quest travel legs get a 300 s budget, bounded by the QuestRun cap.
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=50;
+      s.start(); assert(s.tick(1000)==ActivityResult::Running && s.run->ControlsMovement());
+      for(int i=0;i<13;++i) { s.bot.snapshot.y+=4; assert(s.tick(10000)==ActivityResult::Running); }
+      assert(!s.bot.rewards);
+      for(int i=0;i<16;++i) { s.bot.snapshot.y+=4; assert(s.tick(10000)==ActivityResult::Running); }
+      assert(s.tick(10000)==ActivityResult::Failed); }
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; NativeTravelMovement::unsafe=true; s.start();
       assert(s.tick()==ActivityResult::Running && NativeTravelMovement::moves==1 && s.run->HoldsNonCombat());
       for(int i=0;i<100;++i) assert(s.tick()==ActivityResult::Running);
@@ -704,7 +795,7 @@ int main() {
     { Scene s; s.start(); s.tick(); s.run->Pause(s.ai); s.enemy.alive=false;
       s.bot.victim=nullptr; s.ai.state=0; assert(s.run->Resume(s.ai));
       assert(s.tick(180000)==ActivityResult::Failed && !s.bot.rewards && s.bot.snapshot.counters.empty()); }
-    { Scene s; s.start(); assert(s.tick(1200000)==ActivityResult::Failed); }
+    { Scene s; s.start(); assert(s.tick(1800000)==ActivityResult::Failed); }
     { Scene s; s.bot.map.creatures.clear(); s.data.objectives[0].candidates.clear();
       for(uint32 i=1;i<=130;++i) s.data.objectives[0].candidates.push_back({i,30,1,1,0,0,0});
       s.start(); for(int i=0;i<128;++i) assert(s.tick()==ActivityResult::Running);
@@ -806,8 +897,8 @@ int main() {
       s.bot.snapshot.counters[1]=2; s.bot.snapshot.progress=QuestProgress::Complete;
       s.bot.snapshot.x=100; assert(s.tick()==ActivityResult::Completed && s.bot.rewards==1);
       assert(!s.run->SuspendForDeath(s.ai)); }
-    // Recovery time does not consume the 20-minute quest budget. New progress window stays finite.
-    { Scene s; s.enemy.alive=false; s.start(); clockMs+=1100000;
+    // Recovery time does not consume the 30-minute quest budget. New progress window stays finite.
+    { Scene s; s.enemy.alive=false; s.start(); clockMs+=1700000;
       assert(s.run->SuspendForDeath(s.ai)); clockMs+=200000; assert(s.run->Resume(s.ai));
       assert(s.tick()==ActivityResult::Running);
       assert(s.tick(100000)==ActivityResult::Failed); } // Existing work budget retained, not reset.
@@ -817,10 +908,10 @@ int main() {
     { Scene s; s.start(); assert(s.run->SuspendForDeath(s.ai)); clockMs+=599999;
       assert(!s.run->IsDeathRecoveryExpired()); assert(s.run->SuspendForDeath(s.ai)); ++clockMs;
       assert(s.run->IsDeathRecoveryExpired() && !s.run->Resume(s.ai)); }
-    // Repeat deaths cannot defeat the separate absolute 30-minute guard.
+    // Repeat deaths cannot defeat the separate absolute 45-minute guard.
     { Scene s; s.start();
-      for(int i=0;i<3;++i) { assert(s.run->SuspendForDeath(s.ai)); clockMs+=500000; assert(s.run->Resume(s.ai)); }
-      assert(s.run->SuspendForDeath(s.ai)); clockMs+=300000;
+      for(int i=0;i<5;++i) { assert(s.run->SuspendForDeath(s.ai)); clockMs+=500000; assert(s.run->Resume(s.ai)); }
+      assert(s.run->SuspendForDeath(s.ai)); clockMs+=200000;
       assert(s.run->IsDeathRecoveryExpired() && !s.run->Resume(s.ai)); }
     // Clock wrap, death before acceptance and death on the way to turn-in.
     { Scene s; clockMs=std::numeric_limits<uint32>::max()-100000; s.start();

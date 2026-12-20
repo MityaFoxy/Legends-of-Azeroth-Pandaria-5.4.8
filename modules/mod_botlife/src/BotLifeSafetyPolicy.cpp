@@ -34,6 +34,14 @@ bool SafeThreatSegment(std::vector<LocalThreat> const& threats, SafetyPoint from
             continue;
         if (threat.aggressive && SegmentDistanceSquared(threat.position, from, to) <= threat.radius*threat.radius)
         {
+            float const sx = from.x - threat.position.x, sy = from.y - threat.position.y, sz = from.z - threat.position.z;
+            float const startDistanceSquared = sx*sx + sy*sy + sz*sz;
+            float const radialProgress = sx*dx + sy*dy + sz*dz;
+            // A bot may start inside an aggro radius after a nearby patrol
+            // moves into range. Allow only a straight segment that keeps
+            // increasing its distance from that threat at every point.
+            if (startDistanceSquared < threat.radius*threat.radius && radialProgress >= 0 && length > 0)
+                continue;
             // Grid iteration order is not travel order. Clear the first aggro
             // boundary on this segment, not an arbitrary farther opponent.
             float entry = 0;

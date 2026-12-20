@@ -130,14 +130,18 @@ bool QuestSafety::SafeNavigationLeg(SafetyPoint from, SafetyPoint goal)
     if (!(SegmentDistanceSquared(first, from, from) <= 1.0f) ||
         !(SegmentDistanceSquared(last, goal, goal) <= 1.0f))
         return false;
+    bool moved = false;
     for (auto const& point : points)
     {
         SafetyPoint const to{point.x, point.y, point.z};
+        if (to.x == from.x && to.y == from.y && to.z == from.z)
+            continue;
         if (!SafeSegment(from, to))
             return false;
+        moved = true;
         from = to;
     }
-    if (!SafeSegment(from, goal))
+    if ((!moved || from.x != goal.x || from.y != goal.y || from.z != goal.z) && !SafeSegment(from, goal))
         return false;
     _reason = "none";
     _blocker = 0;

@@ -8,6 +8,7 @@ namespace BotLife
 {
 void LoadQuestRunConfig();
 void InitializeQuestRunData();
+void ObserveQuestRunExplore();
 bool IsQuestRunEnabled();
 uint32_t GetQuestRunBotGuid();
 std::vector<uint32_t> GetQuestRunBotGuids();

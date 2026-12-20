@@ -86,6 +86,18 @@ int main()
     data.objectives[0].candidates = {mob, tie};
     assert(BuildQuestPlan(data, player).objectives[0].candidate->guid == 3);
 
+    QuestPlanData explore = data;
+    explore.objectives.front().kind = QuestObjectiveKind::Explore;
+    explore.objectives.front().amount = 1;
+    player.progress = QuestProgress::Active;
+    player.counters.clear();
+    assert(BuildQuestPlan(explore, player).stage == QuestPlanStage::Explore);
+    player.counters[explore.objectives.front().id] = 1;
+    assert(BuildQuestPlan(explore, player).stage == QuestPlanStage::AwaitCompletion);
+    player.progress = QuestProgress::Complete;
+    assert(BuildQuestPlan(explore, player).stage == QuestPlanStage::TurnIn);
+    player.counters.clear();
+
     // Multiple objectives are independent; completed ones do not need spawns.
     data.objectives.push_back({11, 300, 7, {}});
     player.progress = QuestProgress::Active;

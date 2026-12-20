@@ -75,39 +75,65 @@ std::optional<QuestSpawn> QuestSafety::FindDetour(QuestSpawn const& target)
     _detourPending = _detourStage < 5;
     float const base = std::max(20.0f, threat.radius * 2.0f + 8.0f);
     float const offset = base * (stage == 1 ? 1.5f : stage >= 2 ? 2.0f : 1.0f);
-    for (float side : {-1.0f, 1.0f})
+    float const threatStartDistance = SegmentDistanceSquared(threat.position, from, from);
+    bool const startsInsideThreat = threatStartDistance <= threat.radius * threat.radius;
+    auto tryWaypoint = [&](SafetyPoint point, float side) -> std::optional<QuestSpawn>
     {
-        SafetyPoint point{threat.position.x - side * dy / length * offset,
-            threat.position.y + side * dx / length * offset, threat.position.z};
-        if (stage == 3) // Angled alternatives, behind the blocking pack.
-        {
-            point.x -= dx / length * base;
-            point.y -= dy / length * base;
-        }
-        if (stage == 4) // Bounded exploratory retreat; continuation is replanned there.
-        {
-            point = {from.x - dx / length * 20 - side * dy / length * 10,
-                from.y - dy / length * 20 + side * dx / length * 10, from.z};
-            if (SegmentDistanceSquared(threat.position, point, point) <=
-                SegmentDistanceSquared(threat.position, from, from) + 100)
-                continue;
-        }
+        if (stage == 4 && startsInsideThreat && SegmentDistanceSquared(threat.position, point, point) <=
+            threatStartDistance + 100)
+            return std::nullopt;
         _bot.UpdateAllowedPositionZ(point.x, point.y, point.z);
         // Local probes only; terrain projection is not itself proof of access.
         if (!std::isfinite(point.x + point.y + point.z) ||
             SegmentDistanceSquared(point, from, from) > 180 * 180 ||
             std::abs(point.z - from.z) > 20)
-            continue;
+            return std::nullopt;
         _target = 0; // The first leg must not pull even the intended quest mob.
         bool const first = SafeNavigationLeg(from, point);
         _target = intended;
         if (!first || (stage != 4 && !SafeNavigationLeg(point, goal)))
-            continue;
+            return std::nullopt;
         _detourPending = false;
         TC_LOG_INFO("playerbots.botlife", "BotLife detour guid={} event=planned blocker={} stage={} exploratory={} side={} waypoint=({},{},{}) goal=({},{},{})",
             _bot.GetGUID().GetCounter(), blocker, stage, stage == 4, side, point.x, point.y, point.z, goal.x, goal.y, goal.z);
         return QuestSpawn{0, 0, target.mapId, target.phaseMask, point.x, point.y, point.z};
+    };
+    if (stage == 4)
+    {
+        // Bounded exploratory waypoint from a pocket of overlapping aggro
+        // radii. Continuation is replanned from the reached waypoint. Probe
+        // deterministic directions from the goal direction around to the
+        // retreat direction so a safe sideways/forward gap is preferred over
+        // endlessly walking back from the same pack.
+        float const awayX = -dx / length, awayY = -dy / length;
+        float const escape = std::max(20.0f, threat.radius + 8.0f);
+        float const distances[] = {std::max(60.0f, threat.radius * 3.0f + 8.0f), escape};
+        float const angles[] = {180.0f, 150.0f, -150.0f, 120.0f, -120.0f, 90.0f, -90.0f,
+            60.0f, -60.0f, 30.0f, -30.0f, 0.0f};
+        for (float degrees : angles)
+            for (float distance : distances)
+            {
+                float const angle = degrees * 3.14159265358979323846f / 180.0f;
+                float const cosine = std::cos(angle), sine = std::sin(angle);
+                SafetyPoint const point{from.x + (awayX * cosine - awayY * sine) * distance,
+                    from.y + (awayX * sine + awayY * cosine) * distance, from.z};
+                if (auto found = tryWaypoint(point, degrees < 0 ? -1.0f : degrees > 0 ? 1.0f : 0.0f))
+                    return found;
+            }
     }
+    else
+        for (float side : {-1.0f, 1.0f})
+        {
+            SafetyPoint point{threat.position.x - side * dy / length * offset,
+                threat.position.y + side * dx / length * offset, threat.position.z};
+            if (stage == 3) // Angled alternatives, behind the blocking pack.
+            {
+                point.x -= dx / length * base;
+                point.y -= dy / length * base;
+            }
+            if (auto found = tryWaypoint(point, side))
+                return found;
+        }
     _target = intended;
     TC_LOG_INFO("playerbots.botlife", "BotLife detour guid={} event=search-blocked blocker={} stage={} pending={} goal=({},{},{})",
         _bot.GetGUID().GetCounter(), blocker, stage, _detourPending, goal.x, goal.y, goal.z);

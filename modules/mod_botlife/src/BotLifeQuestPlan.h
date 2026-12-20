@@ -10,7 +10,7 @@
 
 namespace BotLife
 {
-enum class QuestPlanStage { Rejected, Acquire, Hunt, Interact, AwaitCompletion, TurnIn, Done };
+enum class QuestPlanStage { Rejected, Acquire, Hunt, Interact, Explore, AwaitCompletion, TurnIn, Done };
 enum class QuestProgress { NotTaken, Active, Complete, Failed, Rewarded };
 enum class QuestPlanReason
 {
@@ -19,7 +19,7 @@ enum class QuestPlanReason
     FailedQuest, MissingStarter, MissingObjective, MissingEnder
 };
 
-// Database candidates only: neither a live object nor a verified route/interaction.
+// Static locations. For an Explore objective, guid and entry are the DBC trigger ID.
 struct QuestSpawn
 {
     uint32_t guid = 0, entry = 0, mapId = 0, phaseMask = 0;
@@ -27,7 +27,7 @@ struct QuestSpawn
     bool isGameObject = false;
 };
 
-enum class QuestObjectiveKind { Kill, Loot, GameObject };
+enum class QuestObjectiveKind { Kill, Loot, GameObject, Explore };
 
 struct QuestObjectiveData
 {
@@ -45,6 +45,7 @@ struct QuestPlanData
     std::vector<QuestSpawn> starters, enders;
     std::vector<QuestObjectiveData> objectives;
 
+    bool HasExploreObjective() const { return !objectives.empty() && objectives.front().kind == QuestObjectiveKind::Explore; }
     bool HasLootObjective() const { return !objectives.empty() && objectives.front().kind == QuestObjectiveKind::Loot; }
     bool HasObjectObjective() const { return !objectives.empty() && objectives.front().kind == QuestObjectiveKind::GameObject; }
 };

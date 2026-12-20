@@ -77,6 +77,8 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         plan.stage = QuestPlanStage::TurnIn;
     else if (!remaining)
         plan.stage = QuestPlanStage::AwaitCompletion;
+    else if (data.HasExploreObjective())
+        plan.stage = QuestPlanStage::Explore;
     else
         plan.stage = data.HasObjectObjective() ? QuestPlanStage::Interact : QuestPlanStage::Hunt;
     return plan;
@@ -90,6 +92,7 @@ char const* ToString(QuestPlanStage stage)
         case QuestPlanStage::Acquire: return "Acquire";
         case QuestPlanStage::Hunt: return "Hunt";
         case QuestPlanStage::Interact: return "Interact";
+        case QuestPlanStage::Explore: return "Explore";
         case QuestPlanStage::AwaitCompletion: return "AwaitCompletion";
         case QuestPlanStage::TurnIn: return "TurnIn";
         case QuestPlanStage::Done: return "Done";

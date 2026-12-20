@@ -23,9 +23,17 @@ bool RouteClearance::Start(uint32_t blocker)
     _checkedAt = getMSTime();
     if (_attempted.count(blocker))
     {
-        TC_LOG_INFO("playerbots.botlife", "BotLife clearance guid={} event=reject spawn={} reason=already-attempted attempts={}",
-            _bot.GetGUID().GetCounter(), blocker, _attempted.size());
-        return false;
+        // A spawn that was actually cleared may respawn on a long quest
+        // journey. Only a cleared spawn that is live again is re-attemptable;
+        // a combat survivor stays consumed for this QuestRun.
+        if (!_cleared.count(blocker))
+        {
+            TC_LOG_INFO("playerbots.botlife", "BotLife clearance guid={} event=reject spawn={} reason=already-attempted attempts={}",
+                _bot.GetGUID().GetCounter(), blocker, _attempted.size());
+            return false;
+        }
+        _attempted.erase(blocker);
+        _cleared.erase(blocker);
     }
     auto target = _hunt.RouteObstacle(blocker, true);
     if (!target)
@@ -188,9 +196,12 @@ void RouteClearance::Cancel()
 }
 ClearanceResult RouteClearance::Finish(bool success, char const* reason)
 {
+    uint32_t const cleared = success && _target ? _target->guid : 0;
     TC_LOG_INFO("playerbots.botlife", "BotLife clearance guid={} event=finish spawn={} reason={}",
         _bot.GetGUID().GetCounter(), _target->guid, reason);
     Cancel();
+    if (cleared)
+        _cleared.insert(cleared);
     return success ? ClearanceResult::Finished : ClearanceResult::Failed;
 }
 }

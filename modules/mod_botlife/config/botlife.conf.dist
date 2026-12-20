@@ -106,9 +106,11 @@ AiPlayerbot.BotLife.QuestAcquire.QuestId = 0
 # BotGuid and QuestId must both be 0. BotGuids must match the roster exactly.
 # ALL other single-run modes must be OFF. No autonomous next-quest selection.
 # Native combat/credit only; no force-complete, quest reset, teleport or item deletion.
+# Each assignment can explore one unphased spherical quest area linked by areatrigger_involvedrelation.
+# The core credits an observed crossing during server-controlled movement.
 # Native turn-in after Complete and live ender revalidation. No choice/package rewards yet.
 # Already rewarded / removed / failed quests terminate without reacquisition.
-# Quest work: 20 minutes excluding death recovery, with an absolute 30-minute cap.
+# Quest work: 30 minutes excluding death recovery, with an absolute 45-minute cap.
 # Hunt: 180 seconds without actual objective progress;
 # at most 128 candidate visits, each spawn tried once; travel retains its own budgets.
 # Death suspends the SAME quest while native AI recovers; no forced revival/teleport.
