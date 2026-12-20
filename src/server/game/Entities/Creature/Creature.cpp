@@ -563,6 +563,10 @@ void Creature::Update(uint32 diff)
 
     UpdateMovementFlags();
 
+    // A player-owned follower on a lift leaves the car once it is off the deck, dead, or its owner is lost/teleported.
+    if (GetTransport())
+        Transport::UpdateFollowerOnElevator(this);
+
     switch (m_deathState)
     {
         case JUST_RESPAWNED:

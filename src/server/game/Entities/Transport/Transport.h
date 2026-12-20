@@ -104,6 +104,23 @@ class Transport : public GameObject, public TransportBase
 
         TransportTemplate const* GetTransportTemplate() const { return _transportInfo; }
 
+        // Explicitly opted-in player-follower transition for elevator cars (type 11 transports only).
+        // Generic WorldObject::AddToTransportIfNeeded keeps its legacy fallback; this path requires
+        // trustworthy nonzero display bounds and real deck support from the transport's collision model.
+        static constexpr float FOLLOWER_BOARD_EXTENTS = 1.0f;
+        static constexpr float FOLLOWER_LEAVE_EXTENTS = 2.0f;
+        static constexpr float FOLLOWER_BOARD_DIST_2D = 10.0f;
+        static constexpr float FOLLOWER_BOARD_DIST_Z = 3.0f;
+        static constexpr float FOLLOWER_DECK_Z_TOLERANCE = 1.25f;
+
+        bool HasUsableDisplayBounds() const;
+        bool IsInsideFollowerBounds(Position const& pos, float extents) const;
+        bool HasDeckSupport(Position const& pos, float tolerance = FOLLOWER_DECK_Z_TOLERANCE) const;
+        static bool IsEligibleFollowerForPlayerElevator(Creature const* follower, Unit const* owner);
+        bool CanBoardPlayerFollower(Creature const* follower, Unit const* owner) const;
+        static bool SwitchFollowerTransport(Creature* follower, Transport* to);
+        static void UpdateFollowerOnElevator(Creature* follower);
+
     private:
         void MoveToNextWaypoint();
         float CalculateSegmentPos(float perc);

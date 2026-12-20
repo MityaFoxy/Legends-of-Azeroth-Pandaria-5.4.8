@@ -22,8 +22,40 @@
 #include "MoveSplineInit.h"
 #include "Optional.h"
 #include "PathGenerator.h"
+#include "Transport.h"
 #include "Unit.h"
 #include "Util.h"
+
+// Board or leave the owner's elevator (type 11) with him. Only explicitly eligible player-owned
+// followers whose owner is on that elevator are touched; ships/zeppelins and independent NPCs stay unchanged.
+static bool SyncFollowerTransport(Creature* follower, Unit* owner)
+{
+    if (!follower || !owner || !Transport::IsEligibleFollowerForPlayerElevator(follower, owner))
+        return false;
+
+    // The owner seated in a vehicle: the vehicle controls the frame, leave the follower as it is.
+    if (owner->GetVehicle())
+        return false;
+
+    Transport* const current = follower->GetTransport();
+    // A ship / zeppelin the follower is on (summoned aboard): not ours to manage.
+    if (current && current->GetGoType() != GAMEOBJECT_TYPE_TRANSPORT)
+        return false;
+
+    Transport* wanted = nullptr;
+    if (Transport* ownerTransport = owner->GetTransport())
+        if (ownerTransport->GetGoType() == GAMEOBJECT_TYPE_TRANSPORT)
+            wanted = ownerTransport;
+
+    if (current == wanted)
+        return false;
+
+    if (wanted && wanted->CanBoardPlayerFollower(follower, owner))
+        return Transport::SwitchFollowerTransport(follower, wanted);
+
+    // Not close/supported enough yet: keep following if not aboard. If aboard a different elevator, leave it.
+    return current ? Transport::SwitchFollowerTransport(follower, nullptr) : false;
+}
 
 static void DoMovementInform(Unit* owner, Unit* target)
 {
@@ -79,6 +111,13 @@ bool FollowMovementGenerator::Update(Unit* owner, uint32 diff)
     if (!target || !target->IsInWorld())
         return false;
 
+    // Board or leave the owner's elevator with him; re-anchor the follow path if the frame changed.
+    if (owner->GetTypeId() == TYPEID_UNIT && SyncFollowerTransport(owner->ToCreature(), target))
+    {
+        _path = nullptr;
+        _lastTargetPosition.reset();
+    }
+
     if (owner->HasUnitState(UNIT_STATE_NOT_MOVE) || owner->IsMovementPreventedByCasting())
     {
         _path = nullptr;
@@ -110,9 +149,15 @@ bool FollowMovementGenerator::Update(Unit* owner, uint32 diff)
         DoMovementInform(owner, target);
     }
 
-    if (!_lastTargetPosition || _lastTargetPosition->GetExactDistSq(target->GetPosition()) > 0.0f)
+    // On a shared elevator the target moves only when its place on the car changes; the lift moving both
+    // is not a reason to re-path and relaunch the follower's spline on every update. Ships: as before.
+    Transport* const ownerTransport = owner->GetTransport();
+    bool const sameElevator = ownerTransport && ownerTransport->GetGoType() == GAMEOBJECT_TYPE_TRANSPORT &&
+        ownerTransport == target->GetTransport();
+    Position const targetFramePosition = sameElevator ? target->m_movementInfo.transport.pos : target->GetPosition();
+    if (!_lastTargetPosition || _lastTargetPosition->GetExactDistSq(targetFramePosition) > 0.0f)
     {
-        _lastTargetPosition = target->GetPosition();
+        _lastTargetPosition = targetFramePosition;
         if (owner->HasUnitState(UNIT_STATE_FOLLOW_MOVE) || !PositionOkay(owner, target, _range + FOLLOW_RANGE_TOLERANCE))
         {
             if (!_path)

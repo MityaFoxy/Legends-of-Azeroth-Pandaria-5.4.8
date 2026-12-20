@@ -33,9 +33,15 @@
 #include "GameObjectModel.h"
 #include "Totem.h"
 #include "MoveSpline.h"
+#include "MoveSplineInit.h"
+#include "ModelIgnoreFlags.h"
+#include "Creature.h"
+#include "ObjectAccessor.h"
+#include "WorldSession.h"
 #include "ZoneScript.h"
 #include "MMapFactory.h"
 #include "G3D/Matrix4.h"
+#include <cmath>
 
 Transport::Transport() : GameObject(),
     _transportInfo(nullptr), _isMoving(true), _pendingStop(false),
@@ -1120,4 +1126,218 @@ void Transport::BuildUpdate(UpdateDataMapType& data_map)
         BuildFieldsUpdate(itr->GetSource(), data_map);
 
     ClearUpdateMask(false);
+}
+
+namespace
+{
+    bool IsElevatorTransport(Transport const* transport)
+    {
+        return transport && transport->GetGoType() == GAMEOBJECT_TYPE_TRANSPORT;
+    }
+
+    bool IsPlayerOwnedElevatorFollower(Creature const* follower)
+    {
+        if (!follower || follower->GetTypeId() != TYPEID_UNIT || !follower->IsInWorld())
+            return false;
+        if (follower->isPossessed() || follower->GetVehicle() || follower->IsVehicle())
+            return false;
+        return follower->GetCharmerOrOwnerGUID().IsPlayer() || follower->GetOwnerGUID().IsPlayer() ||
+            follower->GetCreatorGUID().IsPlayer();
+    }
+
+    bool IsEligibleElevatorOwner(Unit const* owner)
+    {
+        if (!owner || owner->GetTypeId() != TYPEID_PLAYER || !owner->IsAlive() || !owner->IsInWorld())
+            return false;
+        if (Player const* player = owner->ToPlayer())
+            if (WorldSession* session = player->GetSession())
+                if (session->IsBot())
+                    return false;
+        return true;
+    }
+
+    Unit* FindElevatorFollowerOwner(Creature const* follower)
+    {
+        if (!follower)
+            return nullptr;
+        if (Unit* owner = follower->GetCharmerOrOwner())
+            return owner;
+        ObjectGuid const ownerGuid = follower->GetOwnerGUID();
+        if (ownerGuid.IsPlayer())
+            if (Player* player = ObjectAccessor::GetPlayer(*follower, ownerGuid))
+                return player;
+        ObjectGuid const creatorGuid = follower->GetCreatorGUID();
+        if (creatorGuid.IsPlayer())
+            if (Player* player = ObjectAccessor::GetPlayer(*follower, creatorGuid))
+                return player;
+        return nullptr;
+    }
+
+    bool IsRelatedElevatorFollower(Creature const* follower, Unit const* owner)
+    {
+        if (!follower || !owner)
+            return false;
+        ObjectGuid const ownerGuid = owner->GetGUID();
+        return follower->GetCharmerOrOwnerGUID() == ownerGuid || follower->GetOwnerGUID() == ownerGuid ||
+            follower->GetCreatorGUID() == ownerGuid || owner->GetCritterGUID() == follower->GetGUID();
+    }
+}
+
+bool Transport::HasUsableDisplayBounds() const
+{
+    if (!IsElevatorTransport(this) || !GetGOInfo() || GetObjectScale() <= 0.0f)
+        return false;
+    GameObjectDisplayInfoEntry const* displayInfo = sGameObjectDisplayInfoStore.LookupEntry(GetGOInfo()->displayId);
+    if (!displayInfo)
+        return false;
+    return displayInfo->maxX > displayInfo->minX && displayInfo->maxY > displayInfo->minY &&
+        displayInfo->maxZ > displayInfo->minZ;
+}
+
+bool Transport::IsInsideFollowerBounds(Position const& pos, float extents) const
+{
+    return HasUsableDisplayBounds() && IsAtInteractDistance(pos, extents);
+}
+
+bool Transport::HasDeckSupport(Position const& pos, float tolerance) const
+{
+    if (!HasUsableDisplayBounds() || !m_model || !m_model->isEnabled() || !IsInWorld())
+        return false;
+
+    float const x = pos.GetPositionX();
+    float const y = pos.GetPositionY();
+    float const z = pos.GetPositionZ();
+    G3D::Vector3 const origin(x, y, z + tolerance);
+    G3D::Ray const ray(origin, G3D::Vector3(0.0f, 0.0f, -1.0f));
+    float distance = tolerance * 2.0f;
+    if (!m_model->intersectRay(ray, distance, true, GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
+        return false;
+    float const deckZ = origin.z - distance;
+    return std::fabs(deckZ - z) <= tolerance;
+}
+
+bool Transport::IsEligibleFollowerForPlayerElevator(Creature const* follower, Unit const* owner)
+{
+    return IsPlayerOwnedElevatorFollower(follower) && IsEligibleElevatorOwner(owner) &&
+        IsRelatedElevatorFollower(follower, owner);
+}
+
+bool Transport::CanBoardPlayerFollower(Creature const* follower, Unit const* owner) const
+{
+    if (!IsElevatorTransport(this) || !IsInWorld() || !follower || !owner)
+        return false;
+    if (!IsEligibleFollowerForPlayerElevator(follower, owner))
+        return false;
+    if (owner->GetVehicle() || owner->GetTransport() != this)
+        return false;
+    if (!follower->IsAlive() || follower->GetMap() != GetMap() || owner->GetMap() != GetMap())
+        return false;
+    if (!HasUsableDisplayBounds())
+        return false;
+
+    Position const& followerPos = follower->GetPosition();
+    Position const& ownerPos = owner->GetPosition();
+    if (follower->GetExactDist2d(owner) > FOLLOWER_BOARD_DIST_2D)
+        return false;
+    if (std::fabs(followerPos.GetPositionZ() - ownerPos.GetPositionZ()) > FOLLOWER_BOARD_DIST_Z)
+        return false;
+    if (!IsInsideFollowerBounds(followerPos, FOLLOWER_BOARD_EXTENTS))
+        return false;
+    return HasDeckSupport(followerPos, FOLLOWER_DECK_Z_TOLERANCE);
+}
+
+bool Transport::SwitchFollowerTransport(Creature* follower, Transport* to)
+{
+    if (!follower || !follower->IsInWorld())
+        return false;
+
+    Transport* const from = follower->GetTransport();
+    if (from == to)
+        return false;
+    if (from && !IsElevatorTransport(from))
+        return false;
+    if (to && (!IsElevatorTransport(to) || !to->IsInWorld() || to->GetMap() != follower->GetMap() ||
+        !to->IsInsideFollowerBounds(follower->GetPosition(), FOLLOWER_BOARD_EXTENTS) ||
+        !to->HasDeckSupport(follower->GetPosition(), FOLLOWER_DECK_Z_TOLERANCE)))
+        return false;
+
+    TC_LOG_DEBUG("entities.transport", "Elevator follower {} (GUID {}) transport switch {} -> {} at ({}, {}, {}).",
+        follower->GetName().c_str(), follower->GetGUID().GetCounter(),
+        from ? from->GetGUID().GetCounter() : 0, to ? to->GetGUID().GetCounter() : 0,
+        follower->GetPositionX(), follower->GetPositionY(), follower->GetPositionZ());
+
+    // Finish any running spline in the frame it was launched in before changing passenger ownership.
+    follower->StopMoving();
+
+    if (from)
+        from->RemovePassenger(follower);
+
+    if (to)
+    {
+        float x, y, z, o;
+        follower->GetPosition(x, y, z, o);
+        to->AddPassenger(follower);
+        to->CalculatePassengerOffset(x, y, z, &o);
+        follower->m_movementInfo.transport.pos.Relocate(x, y, z, o);
+        if (follower->GetTransport() != to)
+            return false;
+    }
+
+    if (!follower->GetTransport() && (follower->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_IGNORE_PATHFINDING))
+        follower->AddUnitState(UNIT_STATE_IGNORE_PATHFINDING);
+
+    if (follower->GetTransport() == from)
+        return false;
+
+    // Clients learn a creature's transport from movement: a zero-length spline at its current spot
+    // carries the new transport guid/offset (or none after leaving) so the client attaches or detaches it.
+    if (follower->IsInWorld())
+    {
+        Movement::MoveSplineInit init(follower);
+        init.MoveTo(follower->GetPositionX(), follower->GetPositionY(), follower->GetPositionZ(), false, true);
+        init.SetFacing(follower->GetOrientation());
+        init.Launch();
+    }
+
+    return true;
+}
+
+void Transport::UpdateFollowerOnElevator(Creature* follower)
+{
+    if (!follower || !follower->IsInWorld())
+        return;
+
+    Transport* const transport = follower->GetTransport();
+    if (!IsElevatorTransport(transport))
+        return;
+    if (transport->GetStaticPassengers().count(follower))
+        return;
+    if (!IsPlayerOwnedElevatorFollower(follower))
+        return;
+    if (follower->isPossessed() || follower->GetVehicle() || follower->IsVehicle())
+        return;
+
+    Unit* const owner = FindElevatorFollowerOwner(follower);
+    if (owner && owner->GetVehicle())
+        return; // vehicle controls the owner's frame; leave the follower untouched
+
+    if (follower->GetMap() != transport->GetMap() || !follower->IsAlive() || !owner ||
+        !IsEligibleElevatorOwner(owner) || !IsRelatedElevatorFollower(follower, owner) ||
+        (owner->ToPlayer() && owner->ToPlayer()->IsBeingTeleported()) || owner->GetMap() != transport->GetMap())
+    {
+        TC_LOG_DEBUG("entities.transport", "Elevator follower {} (GUID {}) leaving car: owner lost/dead/teleported or follower dead.",
+            follower->GetName().c_str(), follower->GetGUID().GetCounter());
+        SwitchFollowerTransport(follower, nullptr);
+        return;
+    }
+
+    // A follower on stay remains aboard while the owner leaves normally; following is handled by
+    // FollowMovementGenerator. Anything that leaves the car (chase, fear, edge) is detached here.
+    if (!transport->IsInsideFollowerBounds(follower->GetPosition(), FOLLOWER_LEAVE_EXTENTS))
+    {
+        TC_LOG_DEBUG("entities.transport", "Elevator follower {} (GUID {}) leaving car: outside bounds at ({}, {}, {}).",
+            follower->GetName().c_str(), follower->GetGUID().GetCounter(),
+            follower->GetPositionX(), follower->GetPositionY(), follower->GetPositionZ());
+        SwitchFollowerTransport(follower, nullptr);
+    }
 }
