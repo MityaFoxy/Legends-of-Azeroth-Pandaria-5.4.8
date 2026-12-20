@@ -6,7 +6,9 @@ accidental moves of objective behavior back into the opt-in load-test controller
 or bypasses of native queue, spell and battleground handlers.
 """
 import pathlib
+import subprocess
 import sys
+import tempfile
 
 root = pathlib.Path(sys.argv[1])
 
@@ -71,5 +73,68 @@ for objective_symbol in (
 assert 'AI_VALUE(GuidVector, "nearest npcs")' not in auto_release
 assert "FindNearestCreature(entry" in auto_release
 assert "HandleAreaSpiritHealerQueueOpcode(queuePkt)" in auto_release
+
+# Replay the overlap decision with the two players who occupied the same point
+# in instance 3, then change only their battleground team and GUID priority.
+separation = production[production.index("class CombatSeparationMovement"):]
+scan = separation[separation.index("bool overlapping ="):separation.index("if (!overlapping)")]
+fixture = r"""
+#include <cassert>
+#include <cmath>
+#include <vector>
+
+struct Player;
+struct Reference {
+    Player* source;
+    Player* GetSource() const { return source; }
+};
+struct Map {
+    std::vector<Reference> players;
+    auto const& GetPlayers() const { return players; }
+};
+struct Player {
+    unsigned guid, team;
+    float x = 911.2129f, y = 1006.41284f, z = -57.678036f;
+    bool alive = true, moving = false;
+    Map* map = nullptr;
+    Map* GetMap() const { return map; }
+    Player const& GetGUID() const { return *this; }
+    unsigned GetCounter() const { return guid; }
+    unsigned GetBGTeam() const { return team; }
+    bool IsAlive() const { return alive; }
+    bool isMoving() const { return moving; }
+    float GetPositionX() const { return x; }
+    float GetPositionY() const { return y; }
+    float GetPositionZ() const { return z; }
+};
+
+bool shouldSeparate(Player* bot) {
+""" + scan + r"""
+    return overlapping;
+}
+
+int main() {
+    Player bot{89, 469}, opponent{50, 67}, ally{51, 469};
+    Map map{{{&bot}, {&opponent}}};
+    bot.map = &map;
+    assert(!shouldSeparate(&bot) && "an overlapping opponent triggered a sidestep");
+    map.players.push_back({&ally});
+    assert(shouldSeparate(&bot));
+    ally.guid = 90;
+    assert(!shouldSeparate(&bot));
+    ally.guid = 51;
+    ally.moving = true;
+    assert(!shouldSeparate(&bot));
+    ally.moving = false;
+    ally.z += 2.0f;
+    assert(!shouldSeparate(&bot));
+}
+"""
+with tempfile.TemporaryDirectory() as temp_dir:
+    binary = pathlib.Path(temp_dir) / "combat-separation"
+    compiler = sys.argv[2] if len(sys.argv) > 2 else "c++"
+    subprocess.run([compiler, "-std=c++20", "-x", "c++", "-", "-o", str(binary)],
+                   input=fixture, text=True, check=True)
+    subprocess.run([str(binary)], check=True)
 
 print("Arathi Basin production/test split regression passed")

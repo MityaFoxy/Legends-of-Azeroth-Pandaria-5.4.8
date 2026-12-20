@@ -389,7 +389,7 @@ namespace
             for (auto const& reference : bot->GetMap()->GetPlayers())
             {
                 Player* other = reference.GetSource();
-                if (!other || !other->IsAlive() || other->isMoving()
+                if (!other || !other->IsAlive() || other->isMoving() || other->GetBGTeam() != bot->GetBGTeam()
                     || other->GetGUID().GetCounter() >= bot->GetGUID().GetCounter())
                     continue;
                 float dx = bot->GetPositionX() - other->GetPositionX();
