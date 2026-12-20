@@ -36,22 +36,22 @@ namespace LuaItem
 
         if (int32 itemRandPropId = item->GetItemRandomPropertyId())
         {
-            char* const* suffix = NULL;
+            char const* suffix = nullptr;
             if (itemRandPropId < 0)
             {
                 const ItemRandomSuffixEntry* itemRandEntry = sItemRandomSuffixStore.LookupEntry(-item->GetItemRandomPropertyId());
                 if (itemRandEntry)
-                    suffix = (char* const*)itemRandEntry->nameSuffix[loc_idx];
+                    suffix = itemRandEntry->nameSuffix;
             }
             else
             {
                 const ItemRandomPropertiesEntry* itemRandEntry = sItemRandomPropertiesStore.LookupEntry(item->GetItemRandomPropertyId());
                 if (itemRandEntry)
-                    suffix = (char* const*)itemRandEntry->nameSuffix[loc_idx];
+                    suffix = itemRandEntry->nameSuffix;
             }
             if (suffix)
             {
-                std::string test(suffix[(name != temp->Name1) ? loc_idx : DEFAULT_LOCALE]);
+                std::string test(suffix);
                 if (!test.empty())
                 {
                     name += ' ';
