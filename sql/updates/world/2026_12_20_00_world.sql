@@ -1,19 +1,9 @@
-
--- ----------------------------------------------------------------------------
--- A. SmartGameObjectAI activation — 3 quest gameobjects
--- ----------------------------------------------------------------------------
-UPDATE `gameobject_template`
-SET `AIName` = 'SmartGameObjectAI'
-WHERE `entry` IN (181058, 187073, 190555);
-
--- ----------------------------------------------------------------------------
--- B. SmartAI activation — 58 creatures
--- ----------------------------------------------------------------------------
-UPDATE creature_template SET AIName='SmartAI' WHERE entry IN (3066, 4548, 4872, 4951, 4987, 4990, 5030, 5057, 5059, 5060, 5082, 5083, 5084, 5095, 5096, 5097, 5098, 5174, 5175, 5287, 5703, 5704, 5705, 5706, 5989, 8119);
--- WotLK Scarlet Enclave / Acherus event-script creatures:
-UPDATE creature_template SET AIName='SmartAI' WHERE entry IN (28357, 28391, 28472, 28474, 28488, 28490, 28548, 28643, 28683, 28821, 28889, 28890, 28893, 28896, 28897, 28898, 28906, 28964, 29030, 29031, 30134, 31428, 31432, 35589, 35604, 37063);
--- MoP creatures (kill-broadcast + Thunder Hold / Timeless Isle):
-UPDATE creature_template SET AIName='SmartAI' WHERE entry IN (64360, 64362, 64363, 64364, 66527, 66654);
+-- Ported from upstream #543 (27def5c1): BreadcrumbForQuestId support.
+-- Sections A/B of the upstream file (SmartAI AIName activation for 3 gameobjects
+-- and 58 creatures) are intentionally omitted: our world database has no
+-- creature smart_scripts rows for those entries (only spawn GUID 66527 has one),
+-- so activating SmartAI broadly is an unrelated content/AI change.
+-- Apply this migration BEFORE deploying a binary that selects the new column.
 
 -- ----------------------------------------------------------------------------
 -- C. BreadcrumbForQuestId column on quest_template_addon

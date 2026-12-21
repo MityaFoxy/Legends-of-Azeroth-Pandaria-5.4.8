@@ -31,12 +31,17 @@ class DependencyTests(unittest.TestCase):
 using uint32=uint32_t;
 #define ASSERT(x) assert(x)
 #define TC_LOG_DEBUG(...) ((void)0)
-constexpr int QUEST_ERR_NONE=0, QUEST_STATUS_NONE=0, QUEST_STATUS_INCOMPLETE=3;
+constexpr int QUEST_ERR_NONE=0, QUEST_STATUS_NONE=0, QUEST_STATUS_COMPLETE=1,
+    QUEST_STATUS_FAILED=2, QUEST_STATUS_INCOMPLETE=3;
+using QuestStatus = int;
 struct Quest {
     uint32 id; int prev, next, group; std::vector<uint32> DependentPreviousQuests;
+    std::vector<uint32> DependentBreadcrumbQuests;
+    int breadcrumb = 0;
     uint32 GetQuestId() const { return id; }
     int GetPrevQuestId() const { return prev; }
     int GetExclusiveGroup() const { return group; }
+    int GetBreadcrumbForQuestId() const { return breadcrumb; }
     bool IsRepeatable() const { return false; }
 };
 struct Manager {
@@ -58,6 +63,9 @@ struct Player {
     bool SatisfyQuestDependentQuests(Quest const*,bool) const;
     bool SatisfyQuestPreviousQuest(Quest const*,bool) const;
     bool SatisfyQuestDependentPreviousQuests(Quest const*,bool) const;
+    bool SatisfyQuestBreadcrumbQuest(Quest const*,bool);
+    bool SatisfyQuestDependentBreadcrumbQuests(Quest const*,bool) const;
+    bool CanTakeQuest(Quest const*,bool) { return true; }
     bool SatisfyQuestExclusiveGroup(Quest const*,bool);
 };
 '''

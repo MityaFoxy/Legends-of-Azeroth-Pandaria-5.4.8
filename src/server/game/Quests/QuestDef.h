@@ -440,7 +440,6 @@ class Quest
         uint32 GetRewCurrencyCount() const { return _rewCurrencyCount; }
 
         std::vector<uint32> DependentPreviousQuests;
-        std::vector<uint32> DependentBreadcrumbQuests;
 
     private:
         uint32 _rewChoiceItemsCount;
@@ -508,7 +507,6 @@ class Quest
         int32 _prevQuestID = 0;
         uint32 _nextQuestID = 0;
         int32 _exclusiveGroup = 0;
-        int32 _breadcrumbForQuestId = 0;
         uint32 _rewardMailTemplateId = 0;
         uint32 _rewardMailDelay = 0;
         uint32 _requiredSkillId = 0;
@@ -521,6 +519,11 @@ class Quest
         uint32 _specialFlags = 0; // custom flags, not sniffed/WDB
         std::bitset<MAX_QUEST_OBJECTIVE_TYPE> _usedQuestObjectiveTypes;
         uint32 _scriptId = 0;
+        int32 _breadcrumbForQuestId = 0;
+
+    public:
+        // Appended after existing storage to preserve offsets for prebuilt module/script objects.
+        std::vector<uint32> DependentBreadcrumbQuests;
 };
 
 struct QuestStatusData

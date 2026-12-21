@@ -4402,17 +4402,17 @@ void ObjectMgr::LoadQuests()
 
         if (targetId == qinfo->GetQuestId() || _questTemplates.find(targetId) == _questTemplates.end())
         {
-            TC_LOG_ERROR("sql.sql", "Quest %u is a breadcrumb for quest %u, but no such quest exists (or it is itself), set to 0.", qinfo->GetQuestId(), targetId);
+            TC_LOG_ERROR("sql.sql", "Quest {} is a breadcrumb for quest {}, but no such quest exists (or it is itself), set to 0.", qinfo->GetQuestId(), targetId);
             qinfo->_breadcrumbForQuestId = 0;
             continue;
         }
 
         if (qinfo->_nextQuestID)
-            TC_LOG_ERROR("sql.sql", "Quest %u is a breadcrumb for quest %u and should not unlock quest %u (NextQuestID)%s.", qinfo->GetQuestId(), targetId,
-                qinfo->_nextQuestID, IsBreadcrumbLeadingTo(qinfo, qinfo->_nextQuestID) ? ", link ignored" : "");
+            TC_LOG_ERROR("sql.sql", "Quest {} is a breadcrumb for quest {} and should not unlock quest {} (NextQuestID){}.",
+                qinfo->GetQuestId(), targetId, qinfo->_nextQuestID,
+                IsBreadcrumbLeadingTo(qinfo, qinfo->_nextQuestID) ? ", link ignored" : "");
 
-        if (qinfo->_exclusiveGroup)
-            TC_LOG_ERROR("sql.sql", "Quest %u is a breadcrumb for quest %u and is in exclusive group %i.", qinfo->GetQuestId(), targetId, qinfo->_exclusiveGroup);
+        // Alternative breadcrumb sources for the same target legitimately share an exclusive group.
     }
 
     // Post processing
