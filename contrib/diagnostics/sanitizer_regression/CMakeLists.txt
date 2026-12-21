@@ -118,6 +118,12 @@ set_tests_properties(packet_split_regression PROPERTIES LABELS "upstream;packets
 add_test(NAME quest_breadcrumb_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/quest_breadcrumb_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER} --verify-mutations)
 set_tests_properties(quest_breadcrumb_regression PROPERTIES LABELS "upstream;quests" TIMEOUT 180)
+add_test(NAME lfg_continuation_guard_regression COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/lfg_continuation_guard_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER} --verify-mutations)
+set_tests_properties(lfg_continuation_guard_regression PROPERTIES LABELS "upstream;lfg" TIMEOUT 180)
+add_test(NAME group_invite_cleanup_regression COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/group_invite_cleanup_regression.py ${LOA_SOURCE_DIR} ${CMAKE_CXX_COMPILER})
+set_tests_properties(group_invite_cleanup_regression PROPERTIES LABELS "upstream;groups" TIMEOUT 180)
 add_test(NAME upstream_stabilization_regression COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/upstream_stabilization_regression.py ${LOA_SOURCE_DIR})
 set_tests_properties(upstream_stabilization_regression PROPERTIES LABELS "upstream;smartai;playerbots" TIMEOUT 120)
