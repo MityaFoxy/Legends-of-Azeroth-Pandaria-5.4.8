@@ -249,6 +249,6 @@ void WorldSession::HandleSubmitBugOpcode(WorldPackets::Ticket::SubmitBug& packet
         return;
     }
 
-    BugTicket ticket(GetPlayer(), packet.X, packet.Y, packet.Z, packet.MapId, packet.Note, packet.Orientation);
-    sTicketMgr->AddTicket(&ticket);
+    if (BugTicket* ticket = new BugTicket(GetPlayer(), packet.X, packet.Y, packet.Z, packet.MapId, packet.Note, packet.Orientation))
+        sTicketMgr->AddTicket(ticket);
 }

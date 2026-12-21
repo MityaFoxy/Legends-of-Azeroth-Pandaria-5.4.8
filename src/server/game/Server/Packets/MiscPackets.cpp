@@ -453,12 +453,21 @@ void WorldPackets::Misc::ShowTradeSkill::Read()
 
 void WorldPackets::Misc::AddonRegisteredPrefixes::Read()
 {
-    uint32 count = _worldPacket.ReadBits(24);
-    Prefixes.resize(count);
+    // Must match REGISTERED_ADDON_PREFIX_SOFTCAP in WorldSession.h.
+    constexpr uint32 addonPrefixSoftcap = 64;
 
-    std::vector<uint8> lengths(count);
-    for (uint32 i = 0; i < count; ++i)
+    Count = _worldPacket.ReadBits(24);
+    if (Count > addonPrefixSoftcap)
+    {
+        _worldPacket.rfinish();
+        return;
+    }
+
+    Prefixes.resize(Count);
+
+    std::vector<uint8> lengths(Count);
+    for (uint32 i = 0; i < Count; ++i)
         lengths[i] = _worldPacket.ReadBits(5);
-    for (uint32 i = 0; i < count; ++i)
+    for (uint32 i = 0; i < Count; ++i)
         Prefixes[i] = _worldPacket.ReadString(lengths[i]);
 }

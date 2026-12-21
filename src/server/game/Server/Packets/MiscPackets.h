@@ -531,6 +531,7 @@ namespace WorldPackets
 
             void Read() override;
 
+            uint32 Count = 0;
             std::vector<std::string> Prefixes;
         };
 

@@ -1270,7 +1270,7 @@ void WorldSession::HandleAddonRegisteredPrefixesOpcode(WorldPackets::Misc::Addon
 
     // This is always sent after CMSG_UNREGISTER_ALL_ADDON_PREFIXES
 
-    uint32 count = packet.Prefixes.size();
+    uint32 count = packet.Count;
 
     if (count > REGISTERED_ADDON_PREFIX_SOFTCAP)
     {
