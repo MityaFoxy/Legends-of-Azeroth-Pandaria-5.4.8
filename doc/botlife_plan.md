@@ -3254,3 +3254,28 @@ cooldown и переполнение хранилища; отсутствие з
   `loa-runtime/backup-pr06-20261221/deployment.json`, evidence:
   `loa-plan-runs/pr06-prod-20261221/evidence/`.
 - Открытый долг: восьмичасовой soak после консолидации не проводился.
+
+
+## Upstream review и безопасные принятия (2026-12-21)
+
+- `upstream/master` (`27def5c1`) содержит 39 новых коммитов относительно общей
+  базы `faf86995`; наша стабилизация имеет 232 собственных коммита, поэтому
+  массовый merge небезопасен.
+- Приняты только изолированные небольшие исправления: `#537`
+  (`WriteMovementInfo` синхронизирует `m_movementInfo.time`), `#535`
+  (`REACT_DEFENSIVE` в `CreatureAI`/`SmartAI`), `#536` (очистка
+  offline-session/logout-флагов при быстром reconnect), `#530` (порядок
+  `setDeathState` до `RemoveAllAurasOnDeath`, Hunter's Mark) и частично `#534`
+  (удалён дублирующий `AddSC_mmaps_commandscript`; остальное из #534 не
+  переносилось).
+- Инкрементальная сборка `worldserver` с этими изменениями завершилась
+  `BUILD_RC:0` (SHA-256 `3538d221...`); профильные регрессии, включая
+  `offline_session_shutdown_regression.py`, `untargetable_attacker_regression.py`,
+  `battleground_test_regression.py`, `elevator_follower_regression.py`,
+  `botlife_preparation_regression.py` и `botlife_quest_run_regression.py`, PASS.
+- Отклонены/отложены на отдельные этапы: ScriptMgr/AI API removals (#504–#509),
+  массовые переписывания spell-классов (#517–#528), packet split (#511),
+  BreadcrumbForQuest (#543, требует SQL-миграции и проверки цепочек квестов),
+  Vale phase, OutDoorPVP, DBC-warning чистки и крупные content-скрипты.
+  Полный разбор: `loa-plan-runs/upstream-safe-20261221/REVIEW.md`.
+- Production-бинарник не перезапускался и остаётся `5f67e8e5...`.
