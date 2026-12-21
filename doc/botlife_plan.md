@@ -3225,7 +3225,13 @@ cooldown и переполнение хранилища; отсутствие з
   `botlife_quest_selection_regression.cpp`, `botlife_scaffold_regression.py`,
   `botlife_schedule_smoke_regression.py`, `botlife_preparation_regression.py`,
   `botlife_lifecycle_regression` и прототип scoring PASS.
-- Открытые долги (не выдаются за закрытые): PR-04/PR-05 и ремонт логов ещё не
-  выкачены на production; world-миграции PR-06 не применены к production и
-  требуют in-game проверки фаз/воскрешения; восьмичасовой soak и полный чистый
-  soak/сборка после консолидации не проводились.
+- 21 декабря 2026 стабилизация `78c40237` собрана с нуля (Release, ELUNA=0,
+  PLAYERBOTS=1, BOTLIFE=1, SCRIPTS=1), прошла 112/112 CTest и выложена на
+  production: бинарник `5f67e8e5...` заменил `4d63227e...`, мир
+  инициализировался за 15 с, порты 3724/8085 подняты, 112 персонажей онлайн;
+  бэкап старого бинарника и паспорт деплоя —
+  `loa-runtime/backup-stabilization-20261221`. World-миграции PR-06 при этом
+  не применялись.
+- Открытые долги (не выдаются за закрытые): world-миграции PR-06 не применены
+  к production и требуют in-game проверки фаз/воскрешения; восьмичасовой soak
+  после консолидации не проводился.
