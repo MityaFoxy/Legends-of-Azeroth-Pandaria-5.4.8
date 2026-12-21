@@ -3321,3 +3321,29 @@ cooldown и переполнение хранилища; отсутствие з
   Детали: `loa-plan-runs/upstream-543-20261221/SUMMARY.md`.
 - Production не изменялся и остаётся на `5f67e8e5...`; миграция в production требует
   отдельного подтверждения, backup и postflight.
+
+
+## Oiuv LFG continuation и stale party invites (2026-12-21)
+
+- Адаптированы два коммита `oiuv/LoA-Pandaria-Playerbots`:
+  `ca56ddb` (LFG: reject continuations with missing queue records) и
+  `237521f3` (Groups: cancel stale party invitations before creating a group).
+- `LFGMgr::JoinLfg`: при `isContinue` отклоняет группу без queue-записи
+  (`HasQueueId(gguid, queueId)`) и каждого участника без неё
+  (`HasQueueId(member->GetGUID(), queueId)`); логи переведены на `{}`.
+- `Group`: `RemoveInvite`/`RemoveAllInvites` снимают invite только если он
+  всё ещё указывает на эту группу; `AddMember` проверяет занятый слот до
+  вставки, освобождает stale invite для `GroupSlot::Original`, но сохраняет
+  домашний invite при входе в Instance/LFG-группу.
+- `GroupHandler`: очистка invites перед удалением неудавшейся новой группы;
+  проверка/удаление uncreated-группы при отсутствующем/занятом лидере или
+  изменившемся invite; отказ `ERR_ALREADY_IN_GROUP_S` для приглашённого уже
+  в `Original`-группе. Файла `InviteToGroupAction.cpp` в нашем `mod_playerbots`
+  нет; `AcceptInvitationAction.cpp` и `PlayerbotMgr.cpp` используют
+  адаптированные core-пути.
+- Проверка: новые `lfg_continuation_guard_regression.py --verify-mutations` и
+  `group_invite_cleanup_regression.py` PASS; инкрементальная сборка/линковка
+  `worldserver` (`OBJ_RC:0`, `LINK_RC:0`, SHA-256 `e7f65ddd...`); полный CTest
+  **116/116 PASS (409.93 s)**. Детали:
+  `loa-plan-runs/oiuv-group-lfg-20261221/SUMMARY.md`.
+- Production не изменялся; бинарник остаётся `5f67e8e5...`.
