@@ -3298,3 +3298,26 @@ cooldown и переполнение хранилища; отсутствие з
   ADDON_WHISPER, без ошибок сервера. Детали:
   `loa-plan-runs/upstream-511-20261221/SUMMARY.md`.
 - Production не перезапускался; бинарник остаётся `5f67e8e5...`.
+
+
+## Upstream #543 BreadcrumbForQuest (2026-12-21)
+
+- Принят `27def5c1` (#543) на ветке `upstream/543-breadcrumb-for-quest`: новая колонка
+  `quest_template_addon.BreadcrumbForQuestId`, загрузка/валидация цепочек breadcrumb в
+  `ObjectMgr`/`QuestDef` и проверки доступности в `Player` (`SatisfyQuestBreadcrumbQuest`/
+  `SatisfyQuestDependentBreadcrumbQuests`).
+- Миграция `sql/updates/world/2026_12_20_00_world.sql` взята только секцией C/D (231 пара
+  breadcrumb); секции A/B upstream (массовое включение SmartAI для 58 существ и 3 ГО) не
+  переносились — в нашей БД у этих существ нет creature SmartAI-скриптов, кроме 66527.
+  Применять SQL до бинарника.
+- Исправления при портировании: сохранена ABI-совместимость (`Quest` поля добавлены в конец,
+  `SatisfyQuestDependentQuests` оставлен `const`); исправлены printf-плейсхолдеры в новых
+  логах `ObjectMgr` и убрано ошибочное предупреждение для 71 легитимной exclusive group
+  breadcrumb-альтернатив.
+- Проверка: миграция применена дважды на клоне `_2026122103` (idempotent, rc=0, 231 строка,
+  0 errors); `worldserver` собран/слинкован (`BUILD_RC:0`, SHA-256 `c51d8295...`);
+  CTest **114/114 PASS** (597.11 s); in-game на клоне: Rainer предлагает 11 и 239, после
+  принятия 239 цель 11 скрыта, после сдачи 239 снова доступна; ошибок breadcrumb в логах 0.
+  Детали: `loa-plan-runs/upstream-543-20261221/SUMMARY.md`.
+- Production не изменялся и остаётся на `5f67e8e5...`; миграция в production требует
+  отдельного подтверждения, backup и postflight.
