@@ -3242,7 +3242,15 @@ cooldown и переполнение хранилища; отсутствие з
   кладбища 4635, выход духом, спавн Spirit Healer и реальное воскрешение.
   Подробности и скриншоты — в
   `loa-plan-runs/pr06-ingame-20261221/run/evidence/SUMMARY.md`.
-- Открытые долги (не выдаются за закрытые): world-миграции PR-06 не применены
-  к production (нужно отдельное подтверждение и остановка конкурентных
-  записей с backup/postflight); восьмичасовой soak после консолидации не
-  проводился.
+- 21 декабря 2026 world-миграции PR-06 применены к production `world` с
+  остановленным worldserver (authserver оставался запущен): preflight совпал
+  с legacy-состоянием, снят backup затронутых таблиц
+  `loa-runtime/backup-pr06-20261221/world-affected-tables.sql` (SHA-256
+  `258fa900...`), три SQL-миграции выполнены с rc=0, postflight подтвердил
+  8 Golden Lotus starters / 5+3 enders, healer 5310650, Zino faction 83 /
+  phaseMask 4 / связи 32138→32139 и архивы 13/1/3/1. Worldserver поднят через
+  `start-mop-server.sh`, мир инициализировался за 16 с, 137 персонажей онлайн,
+  порты 3724/8085 слушаются. Паспорт:
+  `loa-runtime/backup-pr06-20261221/deployment.json`, evidence:
+  `loa-plan-runs/pr06-prod-20261221/evidence/`.
+- Открытый долг: восьмичасовой soak после консолидации не проводился.
