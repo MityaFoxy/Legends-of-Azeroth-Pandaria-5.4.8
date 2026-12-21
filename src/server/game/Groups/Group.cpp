@@ -378,15 +378,16 @@ void Group::RemoveInvite(Player* player)
     if (player)
     {
         m_invitees.erase(player);
-        player->SetGroupInvite(NULL);
+        if (player->GetGroupInvite() == this)
+            player->SetGroupInvite(nullptr);
     }
 }
 
 void Group::RemoveAllInvites()
 {
     for (InvitesList::iterator itr=m_invitees.begin(); itr != m_invitees.end(); ++itr)
-        if (*itr)
-            (*itr)->SetGroupInvite(NULL);
+        if (*itr && (*itr)->GetGroupInvite() == this)
+            (*itr)->SetGroupInvite(nullptr);
 
     m_invitees.clear();
 }
@@ -413,6 +414,13 @@ Player* Group::GetInvited(const std::string& name) const
 
 bool Group::AddMember(Player* player)
 {
+    if (player->GetGroup(m_slot))
+    {
+        TC_LOG_ERROR("shitlog", "Group::AddMember player {} already in group of this type ({})",
+            player->GetSession()->GetPlayerInfo().c_str(), uint32(m_slot));
+        return false;
+    }
+
     // Get first not-full group
     uint8 subGroup = 0;
     if (m_subGroupsCounts)
@@ -441,12 +449,13 @@ bool Group::AddMember(Player* player)
 
     SubGroupCounterIncrease(subGroup);
 
-    player->SetGroupInvite(nullptr);
-
-    if (player->GetGroup(m_slot))
+    // Joining an instance group does not consume a pending home-party invite.
+    if (Group* invite = player->GetGroupInvite(); invite && (invite == this || m_slot == GroupSlot::Original))
     {
-        TC_LOG_ERROR("shitlog", "Group::AddMember player {} already in group of this type ({})", player->GetSession()->GetPlayerInfo().c_str(), uint32(m_slot));
-        return false;
+        if (invite != this && !invite->IsCreated() && invite->IsLeader(player->GetGUID()))
+            player->UninviteFromGroup(); // The old leader can no longer form that party.
+        else
+            invite->RemoveInvite(player);
     }
 
     player->SetGroup(m_slot, this, subGroup);

@@ -249,6 +249,7 @@ void WorldSession::HandleGroupInviteOpcode(WorldPackets::Party::PartyInviteClien
         // new group: if can't add then delete
         if (!group->AddLeaderInvite(GetPlayer()) || !group->AddInvite(player))
         {
+            group->RemoveAllInvites();
             delete group;
             return;
         }
@@ -300,15 +301,20 @@ void WorldSession::HandleGroupInviteResponseOpcode(WorldPackets::Party::GroupInv
         // Forming a new group, create it
         if (!group->IsCreated())
         {
-            // This can happen if the leader is zoning. To be removed once delayed actions for zoning are implemented
-            if (!leader)
+            // A party invite can outlive the leader's availability or home-party membership.
+            if (!leader || leader->GetGroup(GroupSlot::Original) || leader->GetGroupInvite() != group)
             {
                 group->RemoveAllInvites();
+                delete group;
                 return;
             }
 
-            // If we're about to create a group there really should be a leader present
-            ASSERT(leader);
+            if (GetPlayer()->GetGroup(GroupSlot::Original))
+            {
+                SendPartyResult(PARTY_OP_INVITE, "", ERR_ALREADY_IN_GROUP_S);
+                return;
+            }
+
             group->RemoveInvite(leader);
             group->Create(leader);
         }

@@ -604,6 +604,11 @@ void LFGMgr::JoinLfg(Player* player, LfgRoles roles, LfgDungeonSet& dungeons, co
     {
         if (group->GetMembersCount() > GetGroupSize(group->isRaidGroup()))
             joinData.result = LFG_JOIN_TOO_MUCH_MEMBERS;
+        else if (isContinue && !HasQueueId(gguid, queueId))
+        {
+            TC_LOG_DEBUG("lfg", "LFGMgr::JoinLfg: group {} is missing continuation queue {}", gguid.GetCounter(), queueId);
+            joinData.result = LFG_JOIN_FAILED;
+        }
         else
         {
             uint8 memberCount = 0;
@@ -616,6 +621,12 @@ void LFGMgr::JoinLfg(Player* player, LfgRoles roles, LfgDungeonSet& dungeons, co
                     joinData.result = LFG_JOIN_PARTY_DESERTER;
                 else if (member->HasAura(LFG_SPELL_DUNGEON_COOLDOWN) && !isContinue)
                     partyOnCooldown = true; // Cooldown case is handled later, should not apply to LFR and specific dungeons
+                else if (isContinue && !HasQueueId(member->GetGUID(), queueId))
+                {
+                    TC_LOG_DEBUG("lfg", "LFGMgr::JoinLfg: member {} of group {} is missing continuation queue {}",
+                        member->GetGUID().GetCounter(), gguid.GetCounter(), queueId);
+                    joinData.result = LFG_JOIN_FAILED;
+                }
                 else if (member->InBattleground() || member->InArena())
                     joinData.result = LFG_JOIN_USING_BG_SYSTEM;
                 else 
