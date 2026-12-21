@@ -3279,3 +3279,22 @@ cooldown и переполнение хранилища; отсутствие з
   Vale phase, OutDoorPVP, DBC-warning чистки и крупные content-скрипты.
   Полный разбор: `loa-plan-runs/upstream-safe-20261221/REVIEW.md`.
 - Production-бинарник не перезапускался и остаётся `5f67e8e5...`.
+
+## Upstream #511 packet split (2026-12-21)
+
+- Принят `a70fb9c3` (#511) на ветке `upstream/511-packet-split`, затем
+  fast-forward в `mop-5.4.8-stabilization`: разбиение пакетов чата,
+  addon-префиксов, gossip, гильдейской эмблемы, баг-тикета, транспорта и
+  query-time. При переносе исправлены две ошибки upstream: дублирующиеся
+  чтения GUID в `HandleGuildRequestMaxDailyXP` (13 вместо 8 байт) и
+  стековый `BugTicket` с последующим `delete` в `TicketMgr` (оставлен heap).
+  Дополнительно softcap 64 addon-префиксов проверяется до аллокации.
+- Добавлен `packet_split_regression.py` (CTest `packet_split_regression`,
+  `--verify-mutations`), проверяющий реальные парсеры/обработчики и
+  отлавливающий обе внесённые upstream регрессии.
+- Проверка: `worldserver` собран инкрементально (`BUILD_RC:0`, SHA-256
+  `b8a8809a...`), полный CTest **113/113 PASS**; in-game smoke на изолированном
+  клоне `_2026122102`: вход, `CMSG_ADDON_REGISTERED_PREFIXES`, SAY/YELL/WHISPER/
+  ADDON_WHISPER, без ошибок сервера. Детали:
+  `loa-plan-runs/upstream-511-20261221/SUMMARY.md`.
+- Production не перезапускался; бинарник остаётся `5f67e8e5...`.
