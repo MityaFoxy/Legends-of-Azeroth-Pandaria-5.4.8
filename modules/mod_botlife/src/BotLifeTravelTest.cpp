@@ -116,8 +116,8 @@ public:
     }
     static bool Login(ChatHandler* handler, char const* args)
     {
-        // World-thread console only. Each configured QuestRun bot is requested once;
-        // stable per-bot spacing avoids a synchronized five-login burst.
+        // World-thread console only. Each configured QuestRun/scheduler bot is requested once;
+        // stable per-bot spacing avoids a synchronized multi-login burst.
         static size_t nextQuestBot = 0;
         static uint32 lastQuestLogin = 0;
         bool const questRun = IsQuestRunEnabled();

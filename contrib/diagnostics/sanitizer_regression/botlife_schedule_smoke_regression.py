@@ -314,6 +314,27 @@ class EvidenceTests(unittest.TestCase):
         profile["max_combat_seconds"] = 120
         self.observer.validate(self.when(100), profile)
 
+    def test_candidate_roster_and_desync_support_ten_bots(self):
+        header = "distance\tguid\tname\tclass\tlevel\tmap\tquest\tquestLevel\ttitle\thp\tspec\n"
+        guids = list(range(101, 111))
+        quests = [216, 8320]
+        rows = [f"{index}\t{guid}\tBot{guid}\t1\t10\t0\t{quests[index % 2]}\t10\tQ\t100\t0"
+                for index, guid in enumerate(guids)]
+        expected = [{"guid": guid, "quest_id": quests[index % 2]}
+                    for index, guid in enumerate(guids)]
+        self.assertEqual(verify_candidate_roster(header + "\n".join(rows), guids, quests), expected)
+        with self.assertRaisesRegex(RuntimeError, "requested bot/quest roster"):
+            verify_candidate_roster(header + "\n".join(rows[:-1]), guids, quests)
+
+        self.observer = ScheduleObserver([584, 1138, 1139])
+        self.observer.begin(self.when(0))
+        for index, guid in enumerate((584, 1138, 1139)):
+            self.start(0, "LEISURE", guid=guid)
+        self.transition(10, "LEISURE", "WALK", 10000, guid=1139)
+        self.start(10, "WALK", guid=1139)
+        self.assertEqual(self.observer.desync_seconds(self.when(20)), 10)
+        self.assertEqual(self.observer.desync_seconds(self.when(20)), 10)
+
     def test_desync_requires_two_observed_activities(self):
         self.observer = ScheduleObserver([584, 1138])
         self.observer.begin(self.when(0))

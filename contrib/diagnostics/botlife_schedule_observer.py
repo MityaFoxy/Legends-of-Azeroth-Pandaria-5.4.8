@@ -275,22 +275,26 @@ class ScheduleObserver:
                 yield start, end, activity
 
     def desync_seconds(self, when):
-        """Intersect the two event timelines; short walks can fall between SQL samples."""
-        if len(self.states) != 2 or self.window_start is None:
+        """Measure time when at least two observed bots have different activities."""
+        if len(self.states) < 2 or self.window_start is None:
             return 0.0
-        left, right = (list(self._timeline(state, when)) for state in self.states.values())
-        i = j = 0
+        timelines = [list(self._timeline(state, when)) for state in self.states.values()]
+        points = sorted({point for timeline in timelines for start, end, _ in timeline
+                         for point in (start, end)})
         total = 0.0
-        while i < len(left) and j < len(right):
-            start, end = max(left[i][0], right[j][0]), min(left[i][1], right[j][1])
-            left_activity, right_activity = left[i][2], right[j][2]
-            if (end > start and left_activity != right_activity and
-                    {"UNOBSERVED", "TRANSITION"}.isdisjoint((left_activity, right_activity))):
-                total += (end - start).total_seconds()
-            if left[i][1] <= right[j][1]:
-                i += 1
+        for start, end in zip(points, points[1:]):
+            if end <= start:
+                continue
+            activities = []
+            for timeline in timelines:
+                activity = next((label for seg_start, seg_end, label in timeline
+                                 if seg_start <= start < seg_end), None)
+                if activity in (None, "UNOBSERVED", "TRANSITION"):
+                    break
+                activities.append(activity)
             else:
-                j += 1
+                if len(set(activities)) > 1:
+                    total += (end - start).total_seconds()
         return total
 
     def validate(self, when, profile):
@@ -313,5 +317,5 @@ class ScheduleObserver:
                 raise RuntimeError("Missing running native quest work")
             if sum(row["objective_progress_events"].values()) < profile.get("min_objective_progress_events", 0):
                 raise RuntimeError("Missing actual objective progress")
-        if len(self.rows) == 2 and self.desync_seconds(when) < profile["min_desync_seconds"]:
+        if len(self.rows) >= 2 and self.desync_seconds(when) < profile["min_desync_seconds"]:
             raise RuntimeError("No observed interval with different bot activities")

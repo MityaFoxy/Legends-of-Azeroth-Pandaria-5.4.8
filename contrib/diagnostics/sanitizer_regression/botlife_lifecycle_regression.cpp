@@ -94,7 +94,10 @@ int main()
         testConfig.scheduler = true;
         LoadConfig();
         assert(SchedulerTestBotGuids() == std::vector<uint32_t>({9, 14}));
-        testConfig.guids = "9,14,584";
+        testConfig.guids = "1,2,3,4,5,6,7,8,9,10";
+        LoadConfig();
+        assert(SchedulerTestBotGuids().size() == 10);
+        testConfig.guids = "1,2,3,4,5,6,7,8,9,10,11";
         LoadConfig();
         assert(SchedulerTestBotGuids().empty());
         testConfig.guids = "14,9";

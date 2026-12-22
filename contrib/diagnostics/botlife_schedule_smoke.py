@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded 1..2 bot scheduler observation on explicitly isolated test databases."""
+"""Bounded 1..10 bot scheduler observation on explicitly isolated test databases."""
 import argparse
 import datetime
 import fcntl
@@ -109,8 +109,8 @@ def main():
     args = parser.parse_args()
     guids = sorted(set(map(int, args.guids.split(","))))
     quest_ids = args.quest_ids if args.quest_ids is not None else [args.quest_id]
-    if not 1 <= len(guids) <= 2 or min(guids) < 1 or max(guids) > 0xFFFFFFFF or not 0 < min(quest_ids) <= max(quest_ids) <= 0xFFFFFFFF:
-        parser.error("Require 1..2 positive uint32 GUIDs and a positive quest id")
+    if not 1 <= len(guids) <= 10 or min(guids) < 1 or max(guids) > 0xFFFFFFFF or not 0 < min(quest_ids) <= max(quest_ids) <= 0xFFFFFFFF:
+        parser.error("Require 1..10 positive uint32 GUIDs and a positive quest id")
     max_seconds = 8 * 3600 if args.profile == "quest-life" else 3600
     if not 180 <= args.seconds <= max_seconds or not args.run.is_absolute():
         parser.error(f"Require fresh absolute run directory and 180..{max_seconds} seconds")
@@ -254,8 +254,8 @@ def main():
                 event("resource_guard", available_bytes=available, disk_free_bytes=disk_free, rss_bytes=rss(child.pid))
                 raise RuntimeError(f"Resource guard: RAM {available // 1024**2} MiB (minimum 2048), "
                                    f"disk {disk_free // 1024**2} MiB (minimum 10240)")
-            if sum(f.stat().st_size for f in logs.rglob("*") if f.is_file()) > 512 * 1024**2:
-                raise RuntimeError("Logs exceeded 512 MiB")
+            if sum(f.stat().st_size for f in logs.rglob("*") if f.is_file()) > 2048 * 1024**2:
+                raise RuntimeError("Logs exceeded 2048 MiB")
             monitor.check()
             if "World initialized in " in reader.read_lines(logs / "console.log"):
                 ready = True

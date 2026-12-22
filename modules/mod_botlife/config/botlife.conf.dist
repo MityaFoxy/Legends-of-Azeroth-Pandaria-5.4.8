@@ -32,7 +32,7 @@ AiPlayerbot.BotLife.StubActivityDuration = 10000
 # quest reset. Changing QuestIds requires a restart. An empty list keeps the
 # non-invasive timed QUEST window (diagnostic, not a completed real quest).
 # TOWN uses only loaded, safe repair NPCs within 150 yd; no distant city routing.
-# Isolated console login supports 1..2 configured BotGuids with all one-shot
+# Isolated console login supports 1..10 configured BotGuids with all one-shot
 # modes OFF and RandomBotAutologin=0. Each botlife-test-login requests the next
 # GUID once per process, in ascending order, at least 20..26 seconds apart.
 AiPlayerbot.BotLife.Scheduler.Enabled = 0
