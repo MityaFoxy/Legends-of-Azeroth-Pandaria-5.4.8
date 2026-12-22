@@ -308,11 +308,18 @@ class EvidenceTests(unittest.TestCase):
         self.life(10, "activity=QUEST event=pause reason=combat duration_ms=10000")
         profile = dict(min_walks=0, min_leisure=0, min_cooldown_gaps=0, min_desync_seconds=0,
                        max_quest_fraction=1, max_outing_active_ms=600000,
-                       max_unobserved_seconds=1, max_combat_seconds=60)
+                       max_unobserved_seconds=1, max_combat_pause_seconds=60)
         with self.assertRaisesRegex(RuntimeError, "Combat pause exceeds"):
             self.observer.validate(self.when(100), profile)
-        profile["max_combat_seconds"] = 120
+        profile["max_combat_pause_seconds"] = 120
         self.observer.validate(self.when(100), profile)
+        # Total combat across many short pauses is not a stuck-pause failure.
+        self.life(110, "activity=QUEST event=resume reason=combat-ended duration_ms=10000")
+        self.life(110, "activity=QUEST event=pause reason=combat duration_ms=10000")
+        self.life(170, "activity=QUEST event=resume reason=combat-ended duration_ms=10000")
+        self.assertEqual(self.row(200)["seconds"]["COMBAT"], 160)
+        self.assertEqual(self.row(200)["max_combat_pause_seconds"], 100)
+        self.observer.validate(self.when(200), profile)
 
     def test_candidate_roster_and_desync_support_ten_bots(self):
         header = "distance\tguid\tname\tclass\tlevel\tmap\tquest\tquestLevel\ttitle\thp\tspec\n"

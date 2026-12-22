@@ -51,6 +51,7 @@ class ScheduleObserver:
         self.desync_samples = 0
         self.rows = {guid: dict(walks=0, leisure=0, outings=0, cooldown_gaps=[],
                                last_outing_end=None, combat_pauses=0, combat_resumes=0,
+                               max_combat_pause_seconds=0.0,
                                quest_selections=0, quests_started=0, quests_completed=0,
                                quest_failures=Counter(), refusals=Counter(), activity_starts=Counter(),
                                objective_progress_events=Counter(), objective_counts={},
@@ -59,7 +60,7 @@ class ScheduleObserver:
                                  last=None, segments=[], gap=None, revivals=[], native_seconds=0.0, pause_reason=None,
                                  quest_active_seconds=0.0, quest_wall_seconds=0.0, outing_started=None,
                                  objective_counts={},
-                                 outing_ms=0, continuing=False) for guid in guids}
+                                 outing_ms=0, continuing=False, combat_pause_started=None) for guid in guids}
 
     def begin(self, when):
         if self.window_start is not None:
@@ -205,6 +206,18 @@ class ScheduleObserver:
             death_during_combat = paused and fields.get("reason") == "death" and state["pause_reason"] == "combat"
             if state["paused"] == paused and not death_during_combat:
                 raise RuntimeError("Unpaired activity pause/resume")
+            if paused and fields.get("reason") == "combat":
+                state["combat_pause_started"] = when
+            elif death_during_combat and state["combat_pause_started"] is not None:
+                row["max_combat_pause_seconds"] = max(
+                    row["max_combat_pause_seconds"],
+                    (when - state["combat_pause_started"]).total_seconds())
+                state["combat_pause_started"] = None
+            elif not paused and state["combat_pause_started"] is not None:
+                row["max_combat_pause_seconds"] = max(
+                    row["max_combat_pause_seconds"],
+                    (when - state["combat_pause_started"]).total_seconds())
+                state["combat_pause_started"] = None
             state["paused"] = paused
             state["pause_reason"] = fields.get("reason") if paused else None
             if measured and fields.get("reason") in ("combat", "combat-ended"):
@@ -243,11 +256,15 @@ class ScheduleObserver:
             ongoing = state["quest_active_seconds"]
             if state["activity"] == "QUEST" and not state["paused"] and state["last"] is not None:
                 ongoing += max(0.0, (when - state["last"]).total_seconds())
+            combat_pause = row["max_combat_pause_seconds"]
+            if state["paused"] and state["pause_reason"] == "combat" and state["combat_pause_started"] is not None:
+                combat_pause = max(combat_pause, (when - state["combat_pause_started"]).total_seconds())
             result[guid] = dict(row, activity=self._activity(state),
                                 seconds=dict(seconds), observed_seconds=total,
                                 quest_fraction=quest_wall / total if total else 0,
                                 quest_wall_seconds=quest_wall,
                                 native_quest_seconds=native,
+                                max_combat_pause_seconds=combat_pause,
                                 max_outing_active_ms=max(row["max_outing_active_ms"],
                                                          state["outing_ms"] + int(ongoing * 1000)),
                                 max_outing_wall_seconds=max(row["max_outing_wall_seconds"],
@@ -306,8 +323,8 @@ class ScheduleObserver:
                 raise RuntimeError("Quest time share exceeds the declared profile")
             if row["max_outing_active_ms"] > profile["max_outing_active_ms"]:
                 raise RuntimeError("Quest outing exceeds the declared profile")
-            max_combat = profile.get("max_combat_seconds")
-            if max_combat is not None and row["seconds"].get("COMBAT", 0) > max_combat:
+            max_combat = profile.get("max_combat_pause_seconds")
+            if max_combat is not None and row["max_combat_pause_seconds"] > max_combat:
                 raise RuntimeError("Combat pause exceeds the declared profile")
             missing = row["seconds"].get("UNOBSERVED", 0)
             if missing > profile["max_unobserved_seconds"]:

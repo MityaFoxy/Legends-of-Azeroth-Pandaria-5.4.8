@@ -47,7 +47,7 @@ def profile_settings(name):
                    min_native_quest_seconds=1 if quest_life else 0,
                    min_objective_progress_events=1 if quest_life else 0)
     if quest_life:
-        profile["max_combat_seconds"] = 300
+        profile["max_combat_pause_seconds"] = 300
     return profile, quest_ms, cooldown_ms
 
 
