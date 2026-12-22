@@ -54,10 +54,17 @@
 #include "SpellAuraEffects.h"
 #include "SpellInfo.h"
 #include "Transport.h"
+#include "Timer.h"
 #include "TradeData.h"
 #include "Unit.h"
 #include "Vehicle.h"
 #include "UpdateFields.h"
+
+namespace
+{
+constexpr uint32 UntargetableCombatTimeoutMs = 45000;
+constexpr uint32 StaleCombatGraceMs = 5000;
+}
 
 PlayerbotChatHandler::PlayerbotChatHandler(Player* pMasterPlayer) : ChatHandler(pMasterPlayer->GetSession())
 {
@@ -720,6 +727,9 @@ bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
 
 void PlayerbotAI::Reset(bool full, PlayerbotAIResetReason reason)
 {
+    _untargetableCombatHazard = false;
+    _untargetableCombatHazardSince = 0;
+    _staleUntargetableCombatSince = 0;
     for (std::unique_ptr<PlayerbotAIExtension> const& extension : _extensions)
         extension->Reset(*this, reason);
 
@@ -913,6 +923,84 @@ std::vector<std::string> PlayerbotAI::GetStrategies(BotState type)
     return e->GetStrategies();
 }
 
+uint32 PlayerbotAI::GetUntargetableCombatHazardElapsedMs() const
+{
+    return _untargetableCombatHazard && _untargetableCombatHazardSince ?
+        getMSTimeDiff(_untargetableCombatHazardSince, getMSTime()) : 0;
+}
+
+bool PlayerbotAI::HandleUntargetableCombat()
+{
+    if (!bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() ||
+        _currentState != BOT_STATE_NON_COMBAT)
+    {
+        SetUntargetableCombatHazard(false);
+        _untargetableCombatHazardSince = 0;
+        _staleUntargetableCombatSince = 0;
+        return false;
+    }
+
+    if (GetMaster() || bot->GetGroup() || bot->GetMap()->Instanceable() || bot->GetVehicle() ||
+        bot->GetTransport() || bot->IsFlying())
+    {
+        SetUntargetableCombatHazard(false);
+        _untargetableCombatHazardSince = 0;
+        _staleUntargetableCombatSince = 0;
+        return false;
+    }
+
+    bool const hazard = MovementAction(this, "flee").RetreatFromUntargetableAttackers();
+    uint32 const now = getMSTime();
+    if (hazard)
+    {
+        SetUntargetableCombatHazard(true);
+        if (!_untargetableCombatHazardSince)
+            _untargetableCombatHazardSince = now;
+        _staleUntargetableCombatSince = 0;
+        if (getMSTimeDiff(_untargetableCombatHazardSince, now) >= UntargetableCombatTimeoutMs)
+        {
+            bot->CombatStopWithPets(true);
+            TC_LOG_INFO("playerbots.execution", "event=untargetable-combat-timeout bot={} action=combat-stop",
+                bot->GetGUID().GetCounter());
+            SetUntargetableCombatHazard(false);
+            _untargetableCombatHazardSince = 0;
+        }
+        SetNextCheckDelay(sPlayerbotAIConfig->globalCoolDown);
+        return true;
+    }
+
+    SetUntargetableCombatHazard(false);
+    _untargetableCombatHazardSince = 0;
+    bool hasTargetableAttacker = false;
+    for (Unit* attacker : bot->getAttackers())
+    {
+        if (!attacker || !attacker->IsAlive() || attacker->GetVictim() != bot)
+            continue;
+        Creature* creature = attacker->ToCreature();
+        if (creature && creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE))
+            continue;
+        hasTargetableAttacker = true;
+        break;
+    }
+    if (!bot->GetVictim() && !hasTargetableAttacker)
+    {
+        if (!_staleUntargetableCombatSince)
+            _staleUntargetableCombatSince = now;
+        else if (getMSTimeDiff(_staleUntargetableCombatSince, now) >= StaleCombatGraceMs)
+        {
+            bot->CombatStopWithPets(true);
+            TC_LOG_INFO("playerbots.execution", "event=clear-stale-combat bot={} action=combat-stop",
+                bot->GetGUID().GetCounter());
+            _staleUntargetableCombatSince = 0;
+            SetNextCheckDelay(sPlayerbotAIConfig->globalCoolDown);
+            return true;
+        }
+    }
+    else
+        _staleUntargetableCombatSince = 0;
+    return false;
+}
+
 void PlayerbotAI::DoNextAction(bool min)
 {
     if (!bot->IsInWorld() || bot->IsBeingTeleported() || (GetMaster() && GetMaster()->IsBeingTeleported()))
@@ -925,6 +1013,13 @@ void PlayerbotAI::DoNextAction(bool min)
     {
         SetNextCheckDelay(sPlayerbotAIConfig->passiveDelay);
         return;
+    }
+
+    if (!bot->IsInCombat() || _currentState != BOT_STATE_NON_COMBAT)
+    {
+        SetUntargetableCombatHazard(false);
+        _untargetableCombatHazardSince = 0;
+        _staleUntargetableCombatSince = 0;
     }
 
     // Change engine if just died
@@ -976,9 +1071,9 @@ void PlayerbotAI::DoNextAction(bool min)
         return;
 
     bool minimal = !AllowActivity();
-    if (!_currentEngine->DoNextAction(nullptr, 0, (minimal || min)) &&
-        _currentState == BOT_STATE_NON_COMBAT && bot->IsInCombat())
-        MovementAction(this, "flee").RetreatFromUntargetableAttackers();
+    if (_currentState == BOT_STATE_NON_COMBAT && bot->IsInCombat() && !minimal && HandleUntargetableCombat())
+        return;
+    _currentEngine->DoNextAction(nullptr, 0, (minimal || min));
 
     if (minimal)
     {

@@ -179,6 +179,11 @@ public:
     bool HasStrategy(std::string const name, BotState type);
     bool ContainsStrategy(StrategyType type);
 
+    bool HasUntargetableCombatHazard() const { return _untargetableCombatHazard; }
+    void SetUntargetableCombatHazard(bool value) { _untargetableCombatHazard = value; }
+    uint32 GetUntargetableCombatHazardElapsedMs() const;
+    bool HandleUntargetableCombat();
+
     void SetMaster(Player* newMaster) { master = newMaster; }
 
     bool CanMove();
@@ -239,6 +244,9 @@ protected:
     Engine* _currentEngine;
     Engine* _engines[BOT_STATE_MAX];
     BotState _currentState;
+    bool _untargetableCombatHazard = false;
+    uint32 _untargetableCombatHazardSince = 0;
+    uint32 _staleUntargetableCombatSince = 0;
     NewRpgInfo _rpgInfo;
     ArathiBasinPlayerbot::State _arathiBasinState;
     std::vector<std::unique_ptr<PlayerbotAIExtension>> _extensions;

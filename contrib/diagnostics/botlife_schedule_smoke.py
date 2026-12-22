@@ -46,6 +46,8 @@ def profile_settings(name):
                    max_outing_active_ms=quest_ms + 2000, max_unobserved_seconds=1,
                    min_native_quest_seconds=1 if quest_life else 0,
                    min_objective_progress_events=1 if quest_life else 0)
+    if quest_life:
+        profile["max_combat_seconds"] = 300
     return profile, quest_ms, cooldown_ms
 
 

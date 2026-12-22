@@ -22,6 +22,7 @@ enum class InterruptReason : uint8_t
     PlayerControl,
     Reset,
     Combat,
+    CombatHazard,
     Death,
     RecoveryTimeout,
     Teleport,

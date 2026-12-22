@@ -302,6 +302,9 @@ class ScheduleObserver:
                 raise RuntimeError("Quest time share exceeds the declared profile")
             if row["max_outing_active_ms"] > profile["max_outing_active_ms"]:
                 raise RuntimeError("Quest outing exceeds the declared profile")
+            max_combat = profile.get("max_combat_seconds")
+            if max_combat is not None and row["seconds"].get("COMBAT", 0) > max_combat:
+                raise RuntimeError("Combat pause exceeds the declared profile")
             missing = row["seconds"].get("UNOBSERVED", 0)
             if missing > profile["max_unobserved_seconds"]:
                 raise RuntimeError(f"Incomplete activity coverage for bot {guid}: {missing:g}s "

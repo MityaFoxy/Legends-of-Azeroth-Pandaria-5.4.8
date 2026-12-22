@@ -303,6 +303,17 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "time share"):
             self.observer.validate(self.when(40), profile)
 
+    def test_profile_rejects_overlong_combat_pause(self):
+        self.start(0, "QUEST")
+        self.life(10, "activity=QUEST event=pause reason=combat duration_ms=10000")
+        profile = dict(min_walks=0, min_leisure=0, min_cooldown_gaps=0, min_desync_seconds=0,
+                       max_quest_fraction=1, max_outing_active_ms=600000,
+                       max_unobserved_seconds=1, max_combat_seconds=60)
+        with self.assertRaisesRegex(RuntimeError, "Combat pause exceeds"):
+            self.observer.validate(self.when(100), profile)
+        profile["max_combat_seconds"] = 120
+        self.observer.validate(self.when(100), profile)
+
     def test_desync_requires_two_observed_activities(self):
         self.observer = ScheduleObserver([584, 1138])
         self.observer.begin(self.when(0))

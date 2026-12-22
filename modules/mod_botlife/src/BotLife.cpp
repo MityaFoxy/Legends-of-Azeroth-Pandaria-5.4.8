@@ -15,6 +15,8 @@ namespace BotLife
 {
 namespace
 {
+constexpr uint32_t CombatHazardTimeoutMs = 120000;
+
 ActivityType NextActivity(ActivityType activity)
 {
     switch (activity)
@@ -94,6 +96,16 @@ bool ActivityContext::CheckLifecycle(PlayerbotAI& botAI)
             TC_LOG_INFO("playerbots.botlife",
                 "BotLife bot={} guid={} activity={} event=pause reason=combat duration_ms={}",
                 bot->GetName(), bot->GetGUID().ToString(), ToString(_activity), _elapsed);
+        }
+        else if (_active && _paused && !_recoveringFromDeath && botAI.HasUntargetableCombatHazard() &&
+            botAI.GetUntargetableCombatHazardElapsedMs() >= CombatHazardTimeoutMs)
+        {
+            TC_LOG_INFO("playerbots.botlife",
+                "BotLife bot={} guid={} activity={} event=combat-hazard-timeout elapsed_ms={}",
+                bot->GetName(), bot->GetGUID().ToString(), ToString(_activity),
+                botAI.GetUntargetableCombatHazardElapsedMs());
+            Stop(botAI, InterruptReason::CombatHazard);
+            return false;
         }
         return false;
     }

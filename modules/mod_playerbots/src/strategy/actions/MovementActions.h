@@ -33,7 +33,7 @@ public:
     void CheckStuck(uint32 elapsed);
 
     // -- combat movement
-    void RetreatFromUntargetableAttackers();
+    bool RetreatFromUntargetableAttackers();
     bool ChaseTo(WorldObject* obj, float distance = 0.0f, float angle = 0.0f);
     bool ReachCombatTo(Unit* target, float distance = 0.0f);
 

@@ -145,6 +145,41 @@ int main()
     context.Observe(ai);
     Tick(context, ai, 100000);
     assert(context.IsPaused() && probe.pauses == 1 && probe.updates == 1);
+
+    // An untargetable-hazard combat pause is bounded; ordinary combat remains unbounded.
+    {
+        Probe saved = probe;
+        probe = {};
+        Player hazardBot;
+        PlayerbotAI hazardAI{ &hazardBot };
+        ActivityContext hazard(&CreateProbe);
+        Tick(hazard, hazardAI);
+        hazardBot.combat = true;
+        hazard.Observe(hazardAI);
+        assert(hazard.IsActive() && hazard.IsPaused() && probe.pauses == 1);
+        hazardAI.untargetableCombatHazard = true;
+        hazardAI.untargetableCombatHazardElapsedMs = 119999;
+        hazard.Observe(hazardAI);
+        assert(hazard.IsActive() && hazard.IsPaused() && probe.interrupts == 0);
+        hazardAI.untargetableCombatHazardElapsedMs = 120000;
+        hazard.Observe(hazardAI);
+        assert(!hazard.IsActive() && !hazard.IsPaused() && probe.interrupts == 1);
+        assert(probe.reason == InterruptReason::CombatHazard);
+        hazard.Reset(hazardAI);
+
+        probe = {};
+        hazardBot.combat = false;
+        ActivityContext ordinary(&CreateProbe);
+        Tick(ordinary, hazardAI);
+        hazardBot.combat = true;
+        ordinary.Observe(hazardAI);
+        hazardAI.untargetableCombatHazard = false;
+        hazardAI.untargetableCombatHazardElapsedMs = 9999999;
+        ordinary.Observe(hazardAI);
+        assert(ordinary.IsActive() && ordinary.IsPaused() && probe.interrupts == 0);
+        ordinary.Reset(hazardAI);
+        probe = saved;
+    }
     Tick(second, otherAI, 500);
     assert(second.GetActivity() == ActivityType::Quest); // Independent contexts.
     bot.combat = false;

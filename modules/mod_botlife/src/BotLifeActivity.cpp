@@ -60,6 +60,8 @@ char const* ToString(InterruptReason reason)
             return "reset";
         case InterruptReason::Combat:
             return "combat";
+        case InterruptReason::CombatHazard:
+            return "combat-hazard";
         case InterruptReason::Death:
             return "death";
         case InterruptReason::RecoveryTimeout:

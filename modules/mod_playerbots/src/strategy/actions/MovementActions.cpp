@@ -32,6 +32,14 @@
 #include "PlayerbotSpec.h"
 #include "Position.h"
 
+#include "AreaTrigger.h"
+#include "CellImpl.h"
+#include "Corpse.h"
+#include "DynamicObject.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
+#include "GridObject.h"
+
 #include "Random.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
@@ -43,7 +51,6 @@
 #include "Unit.h"
 #include "Vehicle.h"
 #include "WaypointMovementGenerator.h"
-#include "Corpse.h"
 
 namespace
 {
@@ -1620,29 +1627,81 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
     return {start, {fallbackX, fallbackY, fallbackZ}};
 }
 
-void MovementAction::RetreatFromUntargetableAttackers()
+namespace
 {
-    if (botAI->GetMaster() || bot->GetGroup() || bot->GetMap()->Instanceable() || bot->GetVictim() ||
-        bot->GetVehicle() || bot->GetTransport() || bot->IsFlying() || bot->isMoving() ||
-        !bot->movespline->Finalized() || bot->IsNonMeleeSpellCasted(false))
-        return;
+Creature* FindNearestUntargetableHazard(Player* bot, float range)
+{
+    if (!bot || !bot->IsAlive() || !bot->IsInWorld())
+        return nullptr;
 
     Creature* nearest = nullptr;
     for (Unit* attacker : bot->getAttackers())
     {
-        if (!attacker->IsAlive() || attacker->GetVictim() != bot)
+        if (!attacker || !attacker->IsAlive() || attacker->GetVictim() != bot)
             continue;
+
         Creature* creature = attacker->ToCreature();
         if (!creature || creature->IsControlledByPlayer() || !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE))
-            return;
+            return nullptr;
+
         if (!nearest || bot->GetDistanceOrder(creature, nearest))
             nearest = creature;
     }
 
-    // Take a ground route out of reach. The creature's own leash ends the fight.
-    if (nearest && MoveAway(nearest, sPlayerbotAIConfig->sightDistance))
+    // A pulsing hazard can keep the player in combat after its direct
+    // attacker reference has expired or before it is added to getAttackers().
+    std::list<Unit*> nearby;
+    Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(bot, bot, range);
+    Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(bot, nearby, check);
+    Cell::VisitAllObjects(bot, searcher, range);
+    for (Unit* unit : nearby)
+    {
+        if (!unit || !unit->IsAlive() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId() ||
+            !unit->IsHostileTo(bot))
+            continue;
+
+        Creature* creature = unit->ToCreature();
+        if (!creature || creature->IsControlledByPlayer() || !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE))
+            continue;
+
+        if (!nearest || bot->GetDistanceOrder(creature, nearest))
+            nearest = creature;
+    }
+    return nearest;
+}
+}
+
+bool MovementAction::RetreatFromUntargetableAttackers()
+{
+    if (botAI->GetMaster() || bot->GetGroup() || bot->GetMap()->Instanceable() || bot->GetVictim() ||
+        bot->GetVehicle() || bot->GetTransport() || bot->IsFlying())
+    {
+        botAI->SetUntargetableCombatHazard(false);
+        return false;
+    }
+
+    Creature* nearest = FindNearestUntargetableHazard(bot, sPlayerbotAIConfig->sightDistance);
+    if (!nearest)
+    {
+        botAI->SetUntargetableCombatHazard(false);
+        return false;
+    }
+
+    botAI->SetUntargetableCombatHazard(true);
+    if (bot->IsNonMeleeSpellCasted(false))
+        bot->InterruptNonMeleeSpells(false);
+    if (bot->isMoving() || !bot->movespline->Finalized())
+        return true;
+
+    // Keep issuing ground retreats until the hazard is out of sensory range
+    // or the bounded combat timeout clears the lingering encounter.
+    if (MoveAway(nearest, sPlayerbotAIConfig->sightDistance))
         TC_LOG_DEBUG("playerbots.execution", "event=retreat-untargetable bot={} attacker={} entry={}",
             bot->GetGUID().GetCounter(), nearest->GetGUID().GetCounter(), nearest->GetEntry());
+    else
+        TC_LOG_DEBUG("playerbots.execution", "event=retreat-untargetable-blocked bot={} attacker={} entry={}",
+            bot->GetGUID().GetCounter(), nearest->GetGUID().GetCounter(), nearest->GetEntry());
+    return true;
 }
 
 bool MovementAction::MoveAway(Unit* target, float distance, bool backwards)

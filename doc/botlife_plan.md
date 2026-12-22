@@ -3347,3 +3347,30 @@ cooldown и переполнение хранилища; отсутствие з
   **116/116 PASS (409.93 s)**. Детали:
   `loa-plan-runs/oiuv-group-lfg-20261221/SUMMARY.md`.
 - Production не изменялся; бинарник остаётся `5f67e8e5...`.
+
+
+## Untargetable combat hazard recovery (2026-12-22)
+
+- Восьмичасовой `quest-life` soak на `87e3b7c3` (`loa-plan-runs/botlife-8h-20261221`)
+  отработал 28 800,84 с без ASan/UBSan и завершился штатно, но профиль не принят:
+  Berenton (87) после убийства Whirlwind Stormwalker (`266447=1/5`) попал под
+  Sand Vortex (entry `41730`, spawn `248223`, `UNIT_FLAG_NOT_SELECTABLE`) и
+  остался в боевой паузе на 7 ч 45 мин (`combat_pauses=2`, `combat_resumes=1`).
+  `quest_fraction` вырос до 0.9783 при лимите 0.5, так как пауза сохраняла
+  активность `QUEST`; в БД персонаж сохранился призраком с 1 HP.
+- Playerbot: `RetreatFromUntargetableAttackers()` теперь ищет невыбираемых
+  враждебных существ через `getAttackers()` и grid-скан, прерывает non-melee
+  каст, повторяет отход после завершения spline и возвращает признак hazard.
+  `PlayerbotAI::HandleUntargetableCombat()` вызывается независимо от результата
+  базового действия, удерживает выход из опасной зоны, через 45 с снимает
+  затянувшийся бой при отсутствии нормальной цели/атакующих и очищает stale-бой
+  после 5 с без hazard/цели.
+- BotLife: боевая пауза с активным untargetable-hazard ограничена 120 с и
+  прерывается с `InterruptReason::CombatHazard` (`event=combat-hazard-timeout`);
+  профиль `quest-life` дополнительно ограничивает суммарную боевую паузу 300 с
+  (`max_combat_seconds`), чтобы зависание не маскировалось `quest_fraction`.
+- Регрессии: расширены `untargetable_attacker_regression.py`,
+  `botlife_lifecycle_regression.cpp` и `botlife_schedule_smoke_regression.py`;
+  точечный набор 14/14 PASS, полный CTest **116/116 PASS (256.47 s)**;
+  `worldserver` пересобран/слинкован (SHA-256 `5884d394...`). Production не
+  затрагивался; повторный 8h-прогон после ремонта не запускался.
