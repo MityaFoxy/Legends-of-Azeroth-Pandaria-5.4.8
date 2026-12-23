@@ -120,6 +120,58 @@ int main()
         assert(SchedulerTestBotGuids().empty());
     }
     {
+        // Transient resume/hazard interruptions must keep schedule cooldown instead of resetting policy.
+        testConfig = {};
+        testConfig.scheduler = true;
+        LoadConfig();
+        probe = {};
+        Player scheduledBot;
+        PlayerbotAI scheduledAI{&scheduledBot};
+        ActivityContext scheduled(&CreateProbe);
+        Tick(scheduled, scheduledAI);
+        assert(scheduled.IsActive() && scheduled.GetActivity() == ActivityType::Free);
+        probe.result = ActivityResult::Completed;
+        Tick(scheduled, scheduledAI, 1000);
+        assert(scheduled.IsActive() && scheduled.GetActivity() == ActivityType::Quest);
+        probe.result = ActivityResult::Running;
+        scheduledBot.combat = true;
+        scheduled.Observe(scheduledAI);
+        assert(scheduled.IsPaused());
+        scheduledBot.combat = false;
+        probe.valid = false;
+        Tick(scheduled, scheduledAI);
+        assert(scheduled.IsActive() && scheduled.GetActivity() == ActivityType::Leisure);
+        assert(probe.reason == InterruptReason::InvalidTarget);
+        Tick(scheduled, scheduledAI, 1);
+        assert(scheduled.GetActivity() == ActivityType::Leisure);
+        probe.result = ActivityResult::Completed;
+        Tick(scheduled, scheduledAI, 1);
+        assert(scheduled.GetActivity() == ActivityType::Leisure); // One second cannot consume the 300 s cooldown.
+        Tick(scheduled, scheduledAI, 300000);
+        assert(scheduled.GetActivity() == ActivityType::Quest);
+        scheduled.Reset(scheduledAI);
+
+        probe = {};
+        Player hazardBot;
+        PlayerbotAI hazardAI{&hazardBot};
+        ActivityContext hazard(&CreateProbe);
+        Tick(hazard, hazardAI);
+        probe.result = ActivityResult::Completed;
+        Tick(hazard, hazardAI, 1000);
+        assert(hazard.GetActivity() == ActivityType::Quest);
+        probe.result = ActivityResult::Running;
+        hazardBot.combat = true;
+        hazard.Observe(hazardAI);
+        hazardAI.untargetableCombatHazard = true;
+        hazardAI.untargetableCombatHazardElapsedMs = 120000;
+        hazard.Observe(hazardAI);
+        assert(hazard.IsActive() && hazard.GetActivity() == ActivityType::Leisure);
+        assert(probe.reason == InterruptReason::CombatHazard);
+        hazard.Reset(hazardAI);
+        testConfig = {};
+        LoadConfig();
+    }
+    {
         LoadConfig();
         Player serviceBot;
         PlayerbotAI serviceAI{&serviceBot};

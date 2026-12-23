@@ -3395,3 +3395,22 @@ cooldown и переполнение хранилища; отсутствие з
   не запускались.
 - `worldserver` после правок harness/BotLife собран: `BUILD_RC=0`, SHA-256
   `884091b3...`; production не затрагивался.
+
+
+## Сохранение cooldown при временном прерывании (2026-12-23)
+
+- Первый 10-ботовый 8h soak (`loa-plan-runs/botlife-10bot-8h-20261223`)
+  проработал 26 700,6 с без ASan/UBSan и ресурсных отказов, но наблюдатель
+  остановил его по `Outing restarted before cooldown expired`: у Nedereno
+  (1082) `Resume` после боевой паузы Leisure вернул false из-за опасной зоны
+  отдыха, `Stop(InvalidTarget)` сбросил `LifeSchedule`, и новый контекст начал
+  QUEST через 1 с вместо 300 с cooldown. Тот же сброс затрагивал
+  `Stop(CombatHazard)`.
+- `ActivityContext::Stop` теперь для `InvalidTarget`/`CombatHazard` передаёт
+  результат `Failed` в `LifeSchedule::Complete` и сразу переходит к выбранному
+  policy занятию, сохраняя cooldown, outing-счётчики и backoff. Обычный
+  logout/reset/смена мира по-прежнему сбрасывают контекст.
+- `botlife_lifecycle_regression` дополнен сценариями InvalidTarget и
+  CombatHazard в scheduler-режиме с проверкой, что до истечения 300 с cooldown
+  QUEST не возобновляется; полный CTest **116/116 PASS (236.90 s)**.
+  Production не затрагивался.

@@ -212,6 +212,20 @@ void ActivityContext::Stop(PlayerbotAI& botAI, InterruptReason reason)
     Player* bot = botAI.GetBot();
     _executor->Interrupt(botAI, reason);
 
+    // A transient resume/hazard interruption is a failed activity, not a new
+    // session: let policy consume it so the outing cooldown and backoffs survive.
+    if (_schedule && (reason == InterruptReason::InvalidTarget || reason == InterruptReason::CombatHazard))
+    {
+        ActivityPlan const plan = _schedule->Complete(_activity, ActivityResult::Failed, _elapsed,
+            _needsReader ? _needsReader(botAI) : ScheduleNeeds{});
+        TC_LOG_INFO("playerbots.botlife",
+            "BotLife interrupt bot={} guid={} activity={} reason={} duration_ms={}",
+            bot ? bot->GetName() : "<unknown>", bot ? bot->GetGUID().ToString() : "<none>",
+            ToString(_activity), ToString(reason), _elapsed);
+        Transition(botAI, plan.activity, ActivityResult::Failed, plan.reason, plan.durationMs);
+        return;
+    }
+
     TC_LOG_INFO("playerbots.botlife",
         "BotLife bot={} guid={} transition={}->FREE reason={} result=interrupted duration_ms={}",
         bot ? bot->GetName() : "<unknown>", bot ? bot->GetGUID().ToString() : "<none>", ToString(_activity),
