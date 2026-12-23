@@ -3414,3 +3414,19 @@ cooldown и переполнение хранилища; отсутствие з
   CombatHazard в scheduler-режиме с проверкой, что до истечения 300 с cooldown
   QUEST не возобновляется; полный CTest **116/116 PASS (236.90 s)**.
   Production не затрагивался.
+
+
+## Blink и cooldown при Teleport (2026-12-23)
+
+- Повторный 10-ботовый soak (`loa-plan-runs/botlife-10bot-8h-r2-20261223`)
+  завершился через 5 626 с тем же контролем observer: Homas (574, маг) применил
+  штатный `Blink` вне боя, `CheckDeathRecovery` принял near-teleport за внешний
+  перенос (`Stop(Teleport)`), а сброс `LifeSchedule` снова обнулил 300 с cooldown.
+- `BotLifeDeathRecovery` теперь сохраняет активную/приостановленную вылазку для
+  любого живого self-cast near spell teleport (`IsBeingTeleportedBySpell()`), не
+  требуя уже выставленного флага боя. Настоящие телепорты/переносы по-прежнему
+  отменяют деятельность.
+- `ActivityContext::Stop` для `Teleport` проводит результат `Failed` через
+  `LifeSchedule::Complete` так же, как для `InvalidTarget`/`CombatHazard`, сохраняя
+  cooldown и backoff. `botlife_lifecycle_regression` покрывает Blink вне боя в
+  `QUEST` и настоящий teleport во время вылазки с проверкой cooldown.

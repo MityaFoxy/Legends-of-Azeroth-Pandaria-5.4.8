@@ -212,9 +212,10 @@ void ActivityContext::Stop(PlayerbotAI& botAI, InterruptReason reason)
     Player* bot = botAI.GetBot();
     _executor->Interrupt(botAI, reason);
 
-    // A transient resume/hazard interruption is a failed activity, not a new
-    // session: let policy consume it so the outing cooldown and backoffs survive.
-    if (_schedule && (reason == InterruptReason::InvalidTarget || reason == InterruptReason::CombatHazard))
+    // A transient resume/hazard/teleport interruption is a failed activity, not
+    // a new session: let policy consume it so the outing cooldown and backoffs survive.
+    if (_schedule && (reason == InterruptReason::InvalidTarget || reason == InterruptReason::CombatHazard ||
+        reason == InterruptReason::Teleport))
     {
         ActivityPlan const plan = _schedule->Complete(_activity, ActivityResult::Failed, _elapsed,
             _needsReader ? _needsReader(botAI) : ScheduleNeeds{});

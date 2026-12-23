@@ -168,6 +168,49 @@ int main()
         assert(hazard.IsActive() && hazard.GetActivity() == ActivityType::Leisure);
         assert(probe.reason == InterruptReason::CombatHazard);
         hazard.Reset(hazardAI);
+
+        // Self-cast spell movement (Blink) is not a world transfer even before combat starts.
+        probe = {};
+        Player blinkBot;
+        PlayerbotAI blinkAI{&blinkBot};
+        ActivityContext blink(&CreateProbe);
+        Tick(blink, blinkAI);
+        probe.result = ActivityResult::Completed;
+        Tick(blink, blinkAI, 1000);
+        assert(blink.GetActivity() == ActivityType::Quest);
+        probe.result = ActivityResult::Running;
+        blinkBot.teleport = blinkBot.teleportBySpell = true;
+        blink.Observe(blinkAI);
+        assert(blink.IsActive() && blink.GetActivity() == ActivityType::Quest && !blink.IsPaused());
+        assert(probe.interrupts == 0);
+        blinkBot.teleport = blinkBot.teleportBySpell = false;
+        Tick(blink, blinkAI);
+        assert(blink.GetActivity() == ActivityType::Quest);
+        blink.Reset(blinkAI);
+
+        // A real teleport cancels the run through policy and still preserves outing cooldown.
+        probe = {};
+        Player teleportBot;
+        PlayerbotAI teleportAI{&teleportBot};
+        ActivityContext teleport(&CreateProbe);
+        Tick(teleport, teleportAI);
+        probe.result = ActivityResult::Completed;
+        Tick(teleport, teleportAI, 1000);
+        assert(teleport.GetActivity() == ActivityType::Quest);
+        probe.result = ActivityResult::Running;
+        teleportBot.teleport = true;
+        teleport.Observe(teleportAI);
+        assert(teleport.IsActive() && teleport.GetActivity() == ActivityType::Leisure);
+        assert(probe.reason == InterruptReason::Teleport);
+        teleportBot.teleport = false;
+        Tick(teleport, teleportAI, 1);
+        assert(teleport.GetActivity() == ActivityType::Leisure);
+        probe.result = ActivityResult::Completed;
+        Tick(teleport, teleportAI, 1);
+        assert(teleport.GetActivity() == ActivityType::Leisure);
+        Tick(teleport, teleportAI, 300000);
+        assert(teleport.GetActivity() == ActivityType::Quest);
+        teleport.Reset(teleportAI);
         testConfig = {};
         LoadConfig();
     }
