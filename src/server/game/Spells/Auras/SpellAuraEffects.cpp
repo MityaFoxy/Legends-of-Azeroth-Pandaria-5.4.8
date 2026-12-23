@@ -1924,9 +1924,9 @@ void AuraEffect::HandlePhaseGroup(AuraApplication const* aurApp, uint8 mode, boo
 
     Unit* target = aurApp->GetTarget();
 
-    std::vector<uint32> const* phasesInGroup = sDBCManager.GetPhasesForGroup(GetMiscValueB());
-    for (uint32 phaseId : *phasesInGroup)
-        target->SetPhased(phaseId, false, apply);
+    if (std::vector<uint32> const* phasesInGroup = sDBCManager.GetPhasesForGroup(GetMiscValueB()))
+        for (uint32 phaseId : *phasesInGroup)
+            target->SetPhased(phaseId, false, apply);
 
     // call functions which may have additional effects after chainging state of unit
     // phase auras normally not expected at BG but anyway better check

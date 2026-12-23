@@ -2102,7 +2102,7 @@ void ObjectMgr::LoadCreatures()
             data.phaseMask = 1;
         }
 
-        if (data.phaseGroup && sDBCManager.GetPhasesForGroup(data.phaseGroup)->empty())
+        if (data.phaseGroup && (!sDBCManager.GetPhasesForGroup(data.phaseGroup) || sDBCManager.GetPhasesForGroup(data.phaseGroup)->empty()))
         {
             TC_LOG_ERROR("sql.sql", "Table `creature` has creature (GUID: {} Entry: {}) with non-existing `phasegroup` ({}) set, `phasegroup` set to 0", spawnId, data.id, data.phaseGroup);
             data.phaseGroup = 0;
@@ -2461,7 +2461,7 @@ void ObjectMgr::LoadGameobjects()
             data.phaseMask = 1;
         }
 
-        if (data.phaseGroup && sDBCManager.GetPhasesForGroup(data.phaseGroup)->empty())
+        if (data.phaseGroup && (!sDBCManager.GetPhasesForGroup(data.phaseGroup) || sDBCManager.GetPhasesForGroup(data.phaseGroup)->empty()))
         {
             TC_LOG_ERROR("sql.sql", "Table `gameobject` has gameobject (GUID: {} Entry: {}) with non-existing `phasegroup` ({}) set, `phasegroup` set to 0", guid, data.id, data.phaseGroup);
             data.phaseGroup = 0;
