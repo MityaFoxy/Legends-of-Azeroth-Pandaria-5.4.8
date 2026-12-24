@@ -32,6 +32,9 @@
 #include "spell_common.h"
 #include "Random.h"
 
+#include <algorithm>
+#include <vector>
+
 enum PriestSpells
 {
     PRIEST_SPELL_GUARDIAN_SPIRIT_HEAL               = 48153,
@@ -1575,6 +1578,28 @@ class spell_pri_spirit_of_redemption : public AuraScript
                 absorbAmount = dmgInfo.GetDamage();
                 return;
             }
+
+            // Guard against re-entry (including a re-applied/replaced 20711 aura)
+            // while callbacks from the hostile-aura removals below are running.
+            ObjectGuid const priestGuid = priest->GetGUID();
+            static thread_local std::vector<ObjectGuid> activeSpiritAbsorbs;
+            if (std::find(activeSpiritAbsorbs.begin(), activeSpiritAbsorbs.end(), priestGuid) != activeSpiritAbsorbs.end())
+            {
+                absorbAmount = dmgInfo.GetDamage();
+                return;
+            }
+            activeSpiritAbsorbs.push_back(priestGuid);
+            struct AbsorbReentryGuard
+            {
+                std::vector<ObjectGuid>& active;
+                ObjectGuid guid;
+                ~AbsorbReentryGuard()
+                {
+                    auto itr = std::find(active.begin(), active.end(), guid);
+                    if (itr != active.end())
+                        active.erase(itr);
+                }
+            } reentryGuard{activeSpiritAbsorbs, priestGuid};
 
             if (dmgInfo.GetAttacker() && dmgInfo.GetAttacker()->GetTypeId() == TYPEID_PLAYER)
             {
