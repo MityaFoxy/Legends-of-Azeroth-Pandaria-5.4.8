@@ -366,8 +366,8 @@ void AuthSession::SetVSFields(const std::string& rI, const std::string& login)
     x.SetBinary(sha.GetDigest(), SHA_DIGEST_LENGTH);
     v = g.ModExp(x, N);
 
-    _accountInfo.v = v.AsHexStr();
-    _accountInfo.s = s.AsHexStr();
+    _accountInfo.v = ByteArrayToHexStr(v.ToByteArray<Trinity::Crypto::SRP6::VERIFIER_LENGTH>(true), true);
+    _accountInfo.s = ByteArrayToHexStr(s.ToByteArray<Trinity::Crypto::SRP6::SALT_LENGTH>(true), true);
 
     LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_UPD_VS);
     stmt->setString(0, _accountInfo.v);
