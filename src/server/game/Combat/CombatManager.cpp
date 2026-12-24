@@ -20,7 +20,10 @@
 #include "Creature.h"
 #include "Unit.h"
 #include "CreatureAI.h"
+#include "Log.h"
 #include "Player.h"
+#include <atomic>
+#include <chrono>
 
 /*static*/ bool CombatManager::CanBeginCombat(Unit const* a, Unit const* b)
 {
@@ -203,6 +206,27 @@ bool CombatManager::SetInCombatWith(Unit* who, bool addSecondUnitSuppressed)
     if (!CombatManager::CanBeginCombat(_owner, who))
         return false;
 
+    // Check the reverse entry before creating or registering a new reference.
+    // Leave an unmatched entry to its existing cleanup path. Its lifetime is not established here.
+    CombatManager& other = who->GetCombatManager();
+    ObjectGuid const ownerGuid = _owner->GetGUID();
+    if (other.IsInCombatWith(ownerGuid))
+    {
+        using Clock = std::chrono::steady_clock;
+        static std::atomic<Clock::rep> nextLog{0};
+        Clock::rep const now = Clock::now().time_since_epoch().count();
+        Clock::rep deadline = nextLog.load(std::memory_order_relaxed);
+        if (now >= deadline && nextLog.compare_exchange_strong(deadline,
+            now + std::chrono::duration_cast<Clock::duration>(std::chrono::seconds(10)).count(), std::memory_order_relaxed))
+        {
+            TC_LOG_ERROR("entities.unit", "CombatManager::SetInCombatWith: skipped asymmetric combat link {} -> {} on map {} instance {} (reverse PvE={}, PvP={})",
+                ownerGuid.ToString(), who->GetGUID().ToString(), _owner->GetMapId(), _owner->GetInstanceId(),
+                static_cast<void const*>(Trinity::Containers::MapGetValuePtr(other._pveRefs, ownerGuid)),
+                static_cast<void const*>(Trinity::Containers::MapGetValuePtr(other._pvpRefs, ownerGuid)));
+        }
+        return false;
+    }
+
     // ...then create new reference
     CombatReference* ref;
     if (_owner->IsControlledByPlayer() && who->IsControlledByPlayer())
@@ -215,7 +239,7 @@ bool CombatManager::SetInCombatWith(Unit* who, bool addSecondUnitSuppressed)
 
     // ...and insert it into both managers
     PutReference(who->GetGUID(), ref);
-    who->GetCombatManager().PutReference(_owner->GetGUID(), ref);
+    other.PutReference(ownerGuid, ref);
 
     // now, sequencing is important - first we update the combat state, which will set both units in combat and do non-AI combat start stuff
     bool const needSelfAI  = UpdateOwnerCombatState();

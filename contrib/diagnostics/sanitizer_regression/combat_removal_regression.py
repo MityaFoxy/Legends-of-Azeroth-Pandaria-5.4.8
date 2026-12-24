@@ -22,15 +22,32 @@ header = strip_includes((root / 'src/server/game/Combat/CombatManager.h').read_t
 implementation = strip_includes((root / 'src/server/game/Combat/CombatManager.cpp').read_text())
 unit = (root / 'src/server/game/Entities/Unit/Unit.cpp').read_text()
 prefix = r'''
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
-#include <unordered_map>
 #include <functional>
 #include <list>
 #include <set>
-using uint32=std::uint32_t; using ObjectGuid=uint32;
+#include <string>
+#include <unordered_map>
+using uint32=std::uint32_t;
+struct ObjectGuid {
+    uint32 value=0;
+    ObjectGuid()=default;
+    ObjectGuid(uint32 v):value(v){}
+    std::string ToString() const { return std::to_string(value); }
+    explicit operator bool() const { return value != 0; }
+    bool operator==(ObjectGuid const& o) const { return value==o.value; }
+};
+namespace std {
+template<> struct hash<ObjectGuid> {
+    std::size_t operator()(ObjectGuid const& g) const { return std::hash<uint32>{}(g.value); }
+};
+}
 #define TC_GAME_API
+#define TC_LOG_ERROR(...) ((void)0)
 #define ASSERT(c,...) assert(c)
 constexpr uint32 IN_MILLISECONDS=1000, TYPEID_PLAYER=1, TYPEID_UNIT=2,
     UNIT_STATE_EVADE=1, UNIT_STATE_IN_FLIGHT=2, UNIT_FIELD_FLAGS=0, UNIT_FLAG_IN_COMBAT=4;
@@ -68,6 +85,8 @@ public:
     explicit Unit(ObjectGuid id):guid(id),m_CombatManager(this){}
     bool IsInWorld() const {return inWorld;}
     bool IsAlive() const {return true;}
+    uint32 GetMapId() const {return 1;}
+    uint32 GetInstanceId() const {return 0;}
     void* GetMap() const {return (void*)1;}
     bool InSamePhase(Unit const*) const {return true;}
     bool HasUnitState(uint32) const {return false;}
