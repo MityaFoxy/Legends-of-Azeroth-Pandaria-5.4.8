@@ -201,6 +201,13 @@ online ботов и их активность, отделяя массовый 
    загрузкой грида. Регрессия `pool_gameobject_duplicate_spawn_regression.py`
    (ASan/UBSan) проверяет дубликаты, grid unload/reload, `Despawn1Object` и
    `ReSpawn1Object` respawn-путь.
+6. ✅ Packed spline bounds из `quietpatcher/Legends-of-Azeroth-Pandaria-5.4.8`
+   `98054e0c96fa` перенесены отдельно (`dd93fcc6`): `MoveSplineInit::Launch`
+   переводит слишком длинный для packed-формата маршрут в `UncompressedPath`
+   с полными float-координатами и проверяет транспортно-локальный путь после
+   установки `path[0]`. Регрессия `packed_spline_bounds_regression.py`
+   (ASan/UBSan) проверяет границы packed-смещений, midpoint/cyclic-семантику,
+   `TransportPathTransform` и packet encoding (linear/cyclic, transport GUID).
 
 Остальные перенесённые фиксы из форков (SmartAI stored events, Spirit of
 Redemption, UBRS, spawn data/phase groups, combat reference symmetry, time sync,
