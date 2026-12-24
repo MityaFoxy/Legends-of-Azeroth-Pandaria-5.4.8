@@ -1666,8 +1666,17 @@ void WorldSession::HandleTimeSyncResp(WorldPackets::Misc::TimeSyncResponse& pack
     uint32 counter = packet.Counter;
     uint32 clientTicks = packet.ClientTicks;
 
+    if (!_player || _player->m_timeSyncQueue.empty())
+    {
+        TC_LOG_DEBUG("network", "CMSG_TIME_SYNC_RESP counter {} with no pending time sync request, ignored", counter);
+        return;
+    }
+
     if (counter != _player->m_timeSyncQueue.front())
+    {
         TC_LOG_DEBUG("network", "Wrong time sync counter from player {} (cheater?)", _player->GetName().c_str());
+        return;
+    }
 
     TC_LOG_DEBUG("network", "Time sync received: counter {}, client ticks {}, time since last sync {}", counter, clientTicks, clientTicks - _player->m_timeSyncClient);
 

@@ -1298,20 +1298,9 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
         return;
     }
     case SMSG_TIME_SYNC_REQ:
-    {
-        WorldPacket p = packet;
-        uint32 counter;
-        p >> counter;
-        uint32 clientTicks = time(NULL);
-        WorldPacket packet(CMSG_TIME_SYNC_RESP);
-        packet.rpos(0);
-        packet << counter << clientTicks;
-
-        WorldPackets::Misc::TimeSyncResponse timePkt(std::move(packet));
-        timePkt.Read();
-        bot->GetSession()->HandleTimeSyncResp(timePkt);
+        // Bots have no remote clock: Player::SendTimeSync skips them and local
+        // movement timestamps use server game time directly.
         break;
-    }
     default:
         botOutgoingPacketHandlers.AddPacket(packet);
         return;
