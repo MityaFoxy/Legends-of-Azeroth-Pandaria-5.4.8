@@ -177,6 +177,19 @@ online ботов и их активность, отделяя массовый 
    телепортацию перед обновлением квестовых объектов и сохраняет штатное
    обновление в мире и пустой набор GUID. Внешние PowerShell-тесты и приватная
    документация не переносились.
+3. ✅ Видимость умирающего NPC из коммита
+   [`074ff07`](https://github.com/Fabagun/LoA-Pandaria-Playerbots/commit/074ff07b399029fe092a5c5ff0ca808159f7a6ec)
+   перенесена отдельно (`d1db651c`): `Creature::IsInvisibleDueToDespawn()`
+   считает `JUST_DIED` видимым, пока `Unit::setDeathState` снимает ауры до
+   установки `m_corpseRemoveTime`; локальный фикс `18ba5358` (upstream #530)
+   сохраняет порядок обновления состояния смерти. Регрессия
+   `dying_creature_visibility_regression.py` (ASan/UBSan) проверяет порядок
+   вызовов, таймер трупа и базовое вето видимости.
+
+Остальные перенесённые фиксы из форков (SmartAI, Spirit of Redemption, UBRS,
+spawn data/phase groups, combat reference symmetry, time sync, SRP6, monster
+objective) и пул отложенных кандидатов перечислены в
+`loa-plan-runs/forks-20261223/SUMMARY.md`.
 
 `PlayerbotAI::CastSpell` уже содержит исправленный путь `GetCastResult()` и
 покрыт `playerbot_cast_regression.py` — отдельный перенос не требуется.
