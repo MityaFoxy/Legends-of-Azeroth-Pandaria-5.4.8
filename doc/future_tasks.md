@@ -193,6 +193,14 @@ online ботов и их активность, отделяя массовый 
    действие дважды. Регрессия `smartai_process_event_break_regression.py`
    (ASan/UBSan) проверяет все события группы, фильтры `GOSSIP_HELLO`, следующую
    группу и аргументы действия.
+5. ✅ Защита от повторного создания pooled GameObject из коммита
+   [`85dfcff8b3f1`](https://github.com/oiuv/LoA-Pandaria-Playerbots/commit/85dfcff8b3f1b650cc899534a71a6ce23528f95c)
+   (`1LineAtaTime/LoA-Pandaria-Playerbots` `77f4da2cfb4e`) перенесена отдельно
+   (`5c279b33`): `PoolGroup<GameObject>::Spawn1Object` не создаёт второй объект,
+   если `GetGameObjectBySpawnIdStore()` уже содержит spawn GUID, зарегистрированный
+   загрузкой грида. Регрессия `pool_gameobject_duplicate_spawn_regression.py`
+   (ASan/UBSan) проверяет дубликаты, grid unload/reload, `Despawn1Object` и
+   `ReSpawn1Object` respawn-путь.
 
 Остальные перенесённые фиксы из форков (SmartAI stored events, Spirit of
 Redemption, UBRS, spawn data/phase groups, combat reference symmetry, time sync,
