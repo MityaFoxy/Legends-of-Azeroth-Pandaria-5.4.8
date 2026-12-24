@@ -3707,8 +3707,14 @@ void SmartScript::OnUpdate(uint32 const diff)
         UpdateTimer(*i, diff);
 
     if (!mStoredEvents.empty())
-        for (auto i = mStoredEvents.begin(); i != mStoredEvents.end(); ++i)
-             UpdateTimer(*i, diff);
+    {
+        // Bound one pass to events that existed when the pass began. Events
+        // created by an action during UpdateTimer are processed on a later tick.
+        std::size_t const storedCount = mStoredEvents.size();
+        auto i = mStoredEvents.begin();
+        for (std::size_t processed = 0; processed < storedCount && i != mStoredEvents.end(); ++processed, ++i)
+            UpdateTimer(*i, diff);
+    }
 
     bool needCleanup = true;
     if (!mTimedActionList.empty())

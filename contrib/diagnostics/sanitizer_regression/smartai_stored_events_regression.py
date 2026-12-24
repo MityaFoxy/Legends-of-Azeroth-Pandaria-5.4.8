@@ -31,9 +31,14 @@ remove_stored = method(smart_header, "void RemoveStoredEvent (uint32 id)")
 assert "for (auto i = mStoredEvents.begin();" in remove_stored
 
 loop_start = smart_cpp.index("if (!mStoredEvents.empty())")
-loop_end = smart_cpp.index("UpdateTimer(*i, diff);", loop_start) + len("UpdateTimer(*i, diff);")
+loop_brace = smart_cpp.index("{", loop_start)
+loop_end, depth = loop_brace + 1, 1
+while depth:
+    depth += (smart_cpp[loop_end] == "{") - (smart_cpp[loop_end] == "}")
+    loop_end += 1
 stored_loop = smart_cpp[loop_start:loop_end]
-assert "for (auto i = mStoredEvents.begin();" in stored_loop
+assert "std::size_t const storedCount = mStoredEvents.size();" in stored_loop
+assert "processed < storedCount" in stored_loop
 assert "SmartAIEventList::iterator" not in stored_loop
 
 source = r'''
@@ -86,8 +91,11 @@ int main()
     SmartScript script;
     script.mStoredEvents.push_back(SmartScriptHolder{1, 50});
     script.RunOnUpdateStoredLoop();
-    assert(script.updates == 2); // existing event plus newly appended timed event, without dangling iterator
-    assert(script.mStoredEvents.size() == 2);
+    assert(script.updates == 1); // only the event present at pass start is processed this tick
+    assert(script.mStoredEvents.size() == 2); // newly appended event survives for the next tick
+
+    script.RunOnUpdateStoredLoop();
+    assert(script.updates == 3); // next tick processes both stored events, still without a chain in one pass
 
     script.RemoveStoredEvent(1);
     assert(script.mStoredEvents.size() == 1);
@@ -108,4 +116,4 @@ with tempfile.TemporaryDirectory(prefix="loa-smartai-stored-events-") as directo
         os.environ, ASAN_OPTIONS="halt_on_error=1:detect_leaks=1",
         UBSAN_OPTIONS="halt_on_error=1"))
 
-print("PASS: SmartAI stored timed events tolerate push_back during OnUpdate")
+print("PASS: SmartAI stored timed events stay safe and process new events on the next tick")
