@@ -185,10 +185,18 @@ online ботов и их активность, отделяя массовый 
    сохраняет порядок обновления состояния смерти. Регрессия
    `dying_creature_visibility_regression.py` (ASan/UBSan) проверяет порядок
    вызовов, таймер трупа и базовое вето видимости.
+4. ✅ Пропущенный `break` в SmartAI из коммита
+   [`bbb9ae5d`](https://github.com/ingussuveiks-dev/Legends-of-Azeroth-Pandaria-5.4.8/commit/bbb9ae5d71ef3c5a13391e348a2efc5dbe66e7c4)
+   (`quietpatcher/LoA-Pandaria-Playerbots` `custom`) перенесён отдельно
+   (`ac8b27ec`): события без параметров, включая `GOSSIP_HELLO` и
+   `JUST_SUMMONED`, больше не проваливаются в следующий блок и не выполняют
+   действие дважды. Регрессия `smartai_process_event_break_regression.py`
+   (ASan/UBSan) проверяет все события группы, фильтры `GOSSIP_HELLO`, следующую
+   группу и аргументы действия.
 
-Остальные перенесённые фиксы из форков (SmartAI, Spirit of Redemption, UBRS,
-spawn data/phase groups, combat reference symmetry, time sync, SRP6, monster
-objective) и пул отложенных кандидатов перечислены в
+Остальные перенесённые фиксы из форков (SmartAI stored events, Spirit of
+Redemption, UBRS, spawn data/phase groups, combat reference symmetry, time sync,
+SRP6, monster objective) и пул отложенных кандидатов перечислены в
 `loa-plan-runs/forks-20261223/SUMMARY.md`.
 
 `PlayerbotAI::CastSpell` уже содержит исправленный путь `GetCastResult()` и
