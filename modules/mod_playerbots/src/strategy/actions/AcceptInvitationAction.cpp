@@ -34,17 +34,11 @@ bool AcceptInvitationAction::Execute(Event event)
     if (!grp)
         return false;
 
-    WorldPacket packet = event.getPacket();
-    uint8 unknown1, unknown2, unknown3;
-    uint8 inviter_name_len;
-    std::string inviterName;
-
-    packet >> unknown1 >> unknown2;
-    packet >> inviter_name_len;
-    packet.read_skip(27);
-    inviterName = packet.ReadString((uint32)inviter_name_len);
-
-    Player* inviter = ObjectAccessor::FindPlayerByName(inviterName);
+    // Resolve the inviter from the pending group invite instead of parsing the
+    // bit-packed SMSG_GROUP_INVITE payload as byte-aligned fields. The old
+    // reader consumed garbage lengths and could throw ByteBufferException on
+    // the bot AI thread, terminating the world server.
+    Player* inviter = ObjectAccessor::FindPlayer(grp->GetLeaderGUID());
     if (!inviter)
     {
         return false;
