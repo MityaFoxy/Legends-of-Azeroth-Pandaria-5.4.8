@@ -265,8 +265,12 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
 
                 SetEventValue(guid, "add", 1, add_time);
                 SetEventValue(guid, "logout", 0, 0);
-                SetEventValue(guid, "randomize", 1, add_time * 2);
-                SetEventValue(guid, "teleport", 1, add_time * 2);
+                // Leave randomize/teleport unscheduled so ProcessBot() applies the
+                // configured startup/teleport intervals. Previously these were
+                // written with a two-year validity, leaving newly logged-in bots
+                // in their starter zone until the event finally expired.
+                SetEventValue(guid, "randomize", 0, 0);
+                SetEventValue(guid, "teleport", 0, 0);
                 _currentBots.push_back(guid);
 
                 maxAllowedBotCount--;
@@ -487,15 +491,24 @@ bool RandomPlayerbotMgr::ProcessBot(Player* player)
         if (!randomize)
         {
             PerformanceMonitorOperation* pmo = sPerformanceMonitor->start(PERF_MON_RNDBOT, "Randomize");
-            Randomize(player);
+            if (!GetValue(bot, "level"))
+                RandomizeFirst(player);
+            else
+                Randomize(player);
+            ScheduleTeleport(bot, urand(sPlayerbotAIConfig->minRandomBotTeleportInterval, sPlayerbotAIConfig->maxRandomBotTeleportInterval));
             TC_LOG_DEBUG("playerbots", "Bot #{} {}:{} <{}>: randomized", bot.GetCounter(), player->GetTeamId() == TEAM_ALLIANCE ? "A" : "H", player->GetLevel(), player->GetName().c_str());
             if (pmo)
                 pmo->finish();
             return true;
         }
 
+        // A legacy AddRandomBots() row could carry a two-year teleport
+        // validity. Treat any event longer than the configured teleport window
+        // as stale so existing bots still get moved out of starter zones.
         uint32 teleport = GetEventValue(bot, "teleport");
-        if (!teleport)
+        bool staleTeleport = teleport &&
+            _eventCache[bot]["teleport"].validIn > sPlayerbotAIConfig->maxRandomBotTeleportInterval;
+        if (!teleport || staleTeleport)
         {
             PerformanceMonitorOperation* pmo = sPerformanceMonitor->start(PERF_MON_RNDBOT, "RandomTeleportByLocations");
             TC_LOG_DEBUG("playerbots", "Bot #{} <{}>: teleport for level and refresh", bot.GetCounter(), player->GetName().c_str());
