@@ -495,7 +495,6 @@ bool RandomPlayerbotMgr::ProcessBot(Player* player)
                 RandomizeFirst(player);
             else
                 Randomize(player);
-            ScheduleTeleport(bot, urand(sPlayerbotAIConfig->minRandomBotTeleportInterval, sPlayerbotAIConfig->maxRandomBotTeleportInterval));
             TC_LOG_DEBUG("playerbots", "Bot #{} {}:{} <{}>: randomized", bot.GetCounter(), player->GetTeamId() == TEAM_ALLIANCE ? "A" : "H", player->GetLevel(), player->GetName().c_str());
             if (pmo)
                 pmo->finish();
@@ -514,8 +513,6 @@ bool RandomPlayerbotMgr::ProcessBot(Player* player)
             TC_LOG_DEBUG("playerbots", "Bot #{} <{}>: teleport for level and refresh", bot.GetCounter(), player->GetName().c_str());
             Refresh(player);
             RandomTeleportForLevel(player);
-            uint32 time = urand(sPlayerbotAIConfig->minRandomBotTeleportInterval, sPlayerbotAIConfig->maxRandomBotTeleportInterval);
-            ScheduleTeleport(bot, time);
             if (pmo)
                 pmo->finish();
             return true;
@@ -619,6 +616,7 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
         //sRandomItemMgr->FindBestItemForLevelAndEquip(bot, InventoryType(i));
     //}
 
+    ScheduleRandomize(bot->GetGUID().GetCounter(), 62208000);
     RandomTeleportForLevel(bot);
 }
 
@@ -1294,36 +1292,42 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
 
 void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
 {
-    if (!bot) return;
+    if (!bot)
+        return;
 
-    // Teleport to city
-    if (bot->GetLevel() >= 10 && urand(0, 100) < 0.25 * 100)
+    auto teleport = [&](char const* kind, uint32 mapId, float x, float y, float z) -> bool
+    {
+        if (mapId == UINT32_MAX || !bot->TeleportTo(mapId, x, y, z, 0.0f, 0))
+            return false;
+        TC_LOG_INFO("playerbots", "Bot #{} <{}> teleported to {}: map{} {}:{}:{}",
+            bot->GetGUID().GetCounter(), bot->GetName().c_str(), kind, mapId, x, y, z);
+        return true;
+    };
+    auto tryCity = [&]() -> bool
     {
         if (const auto city_data = GetCityForPlayer(bot))
-        {
-            Map* map = sMapMgr->FindMap(city_data->map_id, 0);
-
-            bot->TeleportTo(city_data->map_id, city_data->x, city_data->y, city_data->z, 0.0f, 0);
-            TC_LOG_INFO("playerbots", "Bot #{} <{}> teleported to City: map{} {}:{}:{}", bot->GetGUID().GetCounter(), bot->GetName().c_str(), city_data->map_id, city_data->x, city_data->y, city_data->z);
-        }
-        else if (const auto farm_spot = GetFarmZoneForPlayer(bot))
-        {
-            Map* map = sMapMgr->FindMap(farm_spot->map_id, 0);
-
-            bot->TeleportTo(farm_spot->map_id, farm_spot->x, farm_spot->y, farm_spot->z, 0.0f, 0);
-            TC_LOG_INFO("playerbots", "Bot #{} <{}> teleported to FarmSpot: map{} {}:{}:{}", bot->GetGUID().GetCounter(), bot->GetName().c_str(), farm_spot->map_id, farm_spot->x, farm_spot->y, farm_spot->z);
-        }
-    }
-    else
+            return teleport("City", city_data->map_id, city_data->x, city_data->y, city_data->z);
+        return false;
+    };
+    auto tryFarm = [&]() -> bool
     {
         if (const auto farm_zone = GetFarmZoneForPlayer(bot))
-        {
-            Map* map = sMapMgr->FindMap(farm_zone->map_id, 0);
+            return teleport("FarmZone", farm_zone->map_id, farm_zone->x, farm_zone->y, farm_zone->z);
+        return false;
+    };
 
-            bot->TeleportTo(farm_zone->map_id, farm_zone->x, farm_zone->y, farm_zone->z, 0.0f, 0);
-            TC_LOG_INFO("playerbots", "Bot #{} <{}> teleported to FarmZone: map{} {}:{}:{}", bot->GetGUID().GetCounter(), bot->GetName().c_str(), farm_zone->map_id, farm_zone->x, farm_zone->y, farm_zone->z);
-        }
+    bool const cityFirst = bot->GetLevel() >= 10 && urand(0, 100) < 25;
+    bool const teleported = cityFirst ? (tryCity() || tryFarm()) : (tryFarm() || tryCity());
+    if (teleported)
+    {
+        ScheduleTeleport(bot->GetGUID().GetCounter(),
+            urand(sPlayerbotAIConfig->minRandomBotTeleportInterval, sPlayerbotAIConfig->maxRandomBotTeleportInterval));
+        return;
     }
+
+    ScheduleTeleport(bot->GetGUID().GetCounter(), 300u);
+    TC_LOG_WARN("playerbots", "No valid teleport destination for bot #{} <{}> level {} (map {})",
+        bot->GetGUID().GetCounter(), bot->GetName().c_str(), bot->GetLevel(), bot->GetMapId());
 }
 
 const RandomPlayerbotMgr::city* RandomPlayerbotMgr::GetCityForPlayer(Player* player) const
@@ -1353,7 +1357,11 @@ const RandomPlayerbotMgr::farm_spot* RandomPlayerbotMgr::GetFarmZoneForPlayer(Pl
     uint32 eligibleZones = 0;
     for (auto const& zone : _farm_cache_data)
     {
-        if (player->GetLevel() < zone.min_level || player->GetLevel() > zone.max_level || zone.team_disabled == player->GetTeam())
+        // ZoneTyp 2/3 are battleground/arena/instance destinations. TeleportTo
+        // rejects battleground/arena maps for bots outside a real BG, leaving
+        // them in their previous zone with a fresh 1..5h teleport timer.
+        if (zone.zone_type != 0 || player->GetLevel() < zone.min_level ||
+            player->GetLevel() > zone.max_level || zone.team_disabled == player->GetTeam())
             continue;
 
         if (zone.max_player != 0)

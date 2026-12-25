@@ -24,10 +24,10 @@ AiPlayerbot.BotLife.StubActivityDuration = 10000
 # OutingCooldown forbids starting a new outing after success/failure. Leisure
 # is independent of resource recovery; unavailable leisure yields bounded FREE.
 # Cooldowns are per live context; they are not persisted across logout/reset yet.
-# QuestIds is a comma-separated allowlist (without spaces) of supported
-# ordinary kill quests. When non-empty, scheduler QUEST chooses
-# deterministically, preferring an already active quest over acquiring a new
-# one, then runs the existing native executor.
+# QuestIds is a comma-separated allowlist (without spaces, up to 4096 ids) of
+# supported ordinary kill and single-item loot quests. When non-empty, scheduler
+# QUEST chooses deterministically, preferring an already active quest over
+# acquiring a new one, then runs the existing native executor.
 # Selection is same-map/phase and fail-closed; no teleport, force-completion or
 # quest reset. Changing QuestIds requires a restart. An empty list keeps the
 # non-invasive timed QUEST window (diagnostic, not a completed real quest).

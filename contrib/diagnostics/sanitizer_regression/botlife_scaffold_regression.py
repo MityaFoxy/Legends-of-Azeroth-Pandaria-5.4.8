@@ -115,9 +115,17 @@ assert "outingLimitMs" in schedule
 assert "SelectScheduledQuest" in scheduled_quest
 assert "MakeQuestExecutor" in scheduled_quest
 assert "InterruptReason::BudgetExpired" in scheduled_quest
+assert "catalogsByMap" in scheduled_quest
+assert "LoadQuestPlanData(questId, true)" in scheduled_quest
+assert "MaxScheduledQuestIds = 4096" in scheduled_quest
 for forbidden in ("TeleportTo(", "CompleteQuest(", "RewardQuest(", "KilledMonsterCredit(", "SetHealth(", "SetPower("):
     assert forbidden not in scheduled_quest, f"Scheduled quest bypasses native mechanics: {forbidden}"
 
 assert len(implementation.splitlines()) < 300, "BotLife.cpp is becoming a monolith; split the next executor"
 
+assert refresh.index("bot->ResurrectPlayer(") < refresh.index("botAI->Reset(false,")
+assert "RandomizeFirst(" in manager
+assert "ScheduleRandomize(bot->GetGUID().GetCounter(), 62208000)" in manager
+assert "zone.zone_type != 0" in manager
+assert "void RandomTeleportForLevel(Player* bot)" in (root / "modules/mod_playerbots/src/Manager/RandomPlayerbotMgr.h").read_text()
 print("BotLife optional layer contract passed")

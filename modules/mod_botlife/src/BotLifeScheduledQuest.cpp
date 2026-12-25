@@ -15,6 +15,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -29,8 +30,10 @@ namespace BotLife
 {
 namespace
 {
+constexpr size_t MaxScheduledQuestIds = 4096;
 std::vector<uint32_t> configuredQuests;
 std::map<uint32_t, QuestPlanData> catalogs;
+std::unordered_map<uint32_t, std::vector<uint32_t>> catalogsByMap;
 bool enabled = false;
 
 double DistanceSquared(QuestSpawn const& target, QuestPlayerSnapshot const& player)
@@ -67,14 +70,24 @@ QuestStarterRoute StarterRoute(Player const& bot, uint32_t quest, QuestSpawn con
 QuestPlanData const* SelectCatalog(Player& bot, QuestAcquireHistory const& history,
     std::optional<QuestSpawn>& selectedStarter, char const*& reason)
 {
+    auto const mapQuests = catalogsByMap.find(bot.GetMapId());
+    if (mapQuests == catalogsByMap.end())
+    {
+        reason = "no-eligible-candidate";
+        return nullptr;
+    }
     std::vector<ScheduledQuestCandidate> candidates;
-    candidates.reserve(catalogs.size());
+    candidates.reserve(mapQuests->second.size());
     std::map<uint32_t, QuestSpawn> starters;
     uint32_t const now = getMSTime();
     bool activeQuest = false;
     bool deferred = false;
-    for (auto const& [questId, data] : catalogs)
+    for (uint32_t questId : mapQuests->second)
     {
+        auto const catalog = catalogs.find(questId);
+        if (catalog == catalogs.end())
+            continue;
+        QuestPlanData const& data = catalog->second;
         QuestPlayerSnapshot const player = ReadQuestPlayer(data, bot);
         activeQuest |= player.progress == QuestProgress::Active || player.progress == QuestProgress::Complete;
         QuestPlan plan = BuildQuestPlan(data, player);
@@ -232,9 +245,10 @@ void LoadScheduledQuestConfig()
         }
         unique.insert(questId);
     }
-    if (unique.size() > 32)
+    if (unique.size() > MaxScheduledQuestIds)
     {
-        TC_LOG_ERROR("server.loading", "BotLife scheduled quest catalog rejected: {} ids exceeds limit 32", unique.size());
+        TC_LOG_ERROR("server.loading", "BotLife scheduled quest catalog rejected: {} ids exceeds limit {}",
+            unique.size(), MaxScheduledQuestIds);
         return;
     }
     configuredQuests.assign(unique.begin(), unique.end());
@@ -247,12 +261,44 @@ void InitializeScheduledQuestData()
 {
     if (!enabled)
         return;
+    catalogs.clear();
+    catalogsByMap.clear();
+    uint32_t loaded = 0, rejected = 0;
     for (uint32_t questId : configuredQuests)
     {
-        QuestPlanData data = LoadQuestPlanData(questId);
-        TC_LOG_INFO("server.loading", "BotLife scheduled quest catalog quest={} result={}", questId, ToString(data.error));
+        QuestPlanData data = LoadQuestPlanData(questId, true);
+        if (data.error != QuestPlanReason::None)
+        {
+            ++rejected;
+            TC_LOG_WARN("server.loading", "BotLife scheduled quest catalog quest={} rejected reason={}",
+                questId, ToString(data.error));
+            continue;
+        }
+        if (data.HasObjectObjective() || data.HasExploreObjective())
+        {
+            ++rejected;
+            continue;
+        }
+        std::unordered_set<uint32_t> maps;
+        for (QuestSpawn const& spawn : data.starters)
+            maps.insert(spawn.mapId);
+        for (QuestSpawn const& spawn : data.enders)
+            maps.insert(spawn.mapId);
+        for (QuestObjectiveData const& objective : data.objectives)
+            for (QuestSpawn const& spawn : objective.candidates)
+                maps.insert(spawn.mapId);
+        if (maps.empty())
+        {
+            ++rejected;
+            continue;
+        }
         catalogs.emplace(questId, std::move(data));
+        for (uint32_t mapId : maps)
+            catalogsByMap[mapId].push_back(questId);
+        ++loaded;
     }
+    TC_LOG_INFO("server.loading", "BotLife scheduled quest catalog loaded={} rejected={} configured={} maps={}",
+        loaded, rejected, configuredQuests.size(), catalogsByMap.size());
 }
 
 bool IsScheduledQuestEnabled() { return enabled && !catalogs.empty() && IsSchedulerEnabled(); }
