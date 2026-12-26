@@ -60,13 +60,17 @@ bool Supported(Quest const& quest, bool allowSoloObjective = false)
     std::set<uint32> ids;
     std::set<int8> slots;
     for (QuestObjective const& objective : quest.GetObjectives())
-        if ((objective.Type != QUEST_OBJECTIVE_MONSTER && !(allowSoloObjective && quest.GetObjectives().size() == 1 &&
-            (objective.Type == QUEST_OBJECTIVE_ITEM || (objective.Type == QUEST_OBJECTIVE_GAMEOBJECT && objective.Amount == 1)))) ||
-            !objective.ID || objective.ObjectID <= 0 ||
+    {
+        bool const kill = objective.Type == QUEST_OBJECTIVE_MONSTER;
+        bool const item = allowSoloObjective && objective.Type == QUEST_OBJECTIVE_ITEM;
+        // A GOOBER activation grants one native quest credit per use.
+        bool const object = allowSoloObjective && objective.Type == QUEST_OBJECTIVE_GAMEOBJECT && objective.Amount == 1;
+        if ((!kill && !item && !object) || !objective.ID || objective.ObjectID <= 0 ||
             objective.Amount <= 0 || objective.Flags || objective.StorageIndex < 0 ||
             objective.StorageIndex >= QUEST_OBJECTIVES_COUNT || !ids.insert(objective.ID).second ||
             !slots.insert(objective.StorageIndex).second)
             return false;
+    }
     return true;
 }
 
@@ -92,24 +96,23 @@ bool LoadExploreCandidate(QuestPlanData& data)
     return !candidates.empty();
 }
 
-void LoadObjectCandidates(QuestPlanData& data)
+bool LoadObjectCandidates(QuestPlanData& data, QuestObjectiveData& objective, size_t& totalCandidates)
 {
-    QuestObjectiveData& objective = data.objectives.front();
     GameObjectTemplate const* info = sObjectMgr->GetGameObjectTemplate(objective.entry);
     if (!info || !IsSupportedQuestObject(*info, data.questId))
-        return;
+        return false;
 
-    data.error = QuestPlanReason::None;
     QueryResult rows = WorldDatabase.PQuery(
         "SELECT g.guid FROM gameobject g WHERE g.id={} "
         "AND NOT EXISTS (SELECT 1 FROM game_event_gameobject e WHERE e.guid=g.guid) "
         "AND NOT EXISTS (SELECT 1 FROM pool_gameobject p WHERE p.guid=g.guid) LIMIT 4097", objective.entry);
     if (!rows)
-        return;
-    if (rows->GetRowCount() > 4096)
+        return true;
+    if (rows->GetRowCount() > 4096 ||
+        totalCandidates + rows->GetRowCount() > 4096)
     {
         data.error = QuestPlanReason::DataLimit;
-        return;
+        return false;
     }
     do
     {
@@ -124,8 +127,15 @@ void LoadObjectCandidates(QuestPlanData& data)
             continue;
         objective.candidates.push_back({guid, spawn->id, spawn->mapid, spawn->phaseMask,
             spawn->posX, spawn->posY, spawn->posZ});
+        ++totalCandidates;
     } while (rows->NextRow());
+    return true;
 }
+}
+
+bool SupportedQuestTemplate(Quest const& quest, bool allowSoloObjective)
+{
+    return Supported(quest, allowSoloObjective);
 }
 
 QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
@@ -141,14 +151,20 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
         return data;
     for (QuestObjective const& objective : quest->GetObjectives())
         data.objectives.push_back({objective.ID, uint32(objective.ObjectID), RequiredAmount(objective), {}, ObjectiveKind(objective.Type)});
+    data.error = QuestPlanReason::None;
     if (data.HasExploreObjective() && !LoadExploreCandidate(data))
-        return data;
-    if (data.HasObjectObjective())
     {
-        LoadObjectCandidates(data);
-        if (data.error != QuestPlanReason::None)
-            return data;
+        data.error = QuestPlanReason::UnsupportedQuest;
+        return data;
     }
+    size_t objectCandidates = 0;
+    for (QuestObjectiveData& objective : data.objectives)
+        if (objective.kind == QuestObjectiveKind::GameObject && !LoadObjectCandidates(data, objective, objectCandidates))
+        {
+            if (data.error == QuestPlanReason::None)
+                data.error = QuestPlanReason::UnsupportedQuest;
+            return data;
+        }
 
     std::set<uint32> starters, enders, gameObjectEnders, entries;
     for (auto const& relation : *sObjectMgr->GetCreatureQuestRelationMapHACK())
@@ -161,9 +177,16 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
     entries.insert(starters.begin(), starters.end());
     entries.insert(enders.begin(), enders.end());
     std::unordered_map<uint32_t, std::set<uint32_t>> sources;
-    if (data.HasLootObjective())
+    bool hasKill = false;
+    for (QuestObjectiveData const& objective : data.objectives)
     {
-        QuestObjectiveData const& objective = data.objectives.front();
+        if (objective.kind == QuestObjectiveKind::Kill)
+        {
+            hasKill = true;
+            continue;
+        }
+        if (objective.kind != QuestObjectiveKind::Loot)
+            continue;
         // Index direct quest drops. The live loot view decides what actually rolled.
         if (QueryResult drops = WorldDatabase.PQuery(
             "SELECT DISTINCT t.entry FROM creature_loot_template l "
@@ -186,25 +209,25 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
             } while (drops->NextRow());
         }
     }
-    else if (!data.objectives.empty() && !data.HasObjectObjective() && !data.HasExploreObjective())
+    if (hasKill)
     {
         // Native KillCredit aliases need not have a spawn of their own.
         for (auto const& [entry, creature] : *sObjectMgr->GetCreatureTemplates())
             for (QuestObjectiveData const& objective : data.objectives)
-                if (entry == objective.entry || std::find(std::begin(creature.KillCredit),
-                    std::end(creature.KillCredit), objective.entry) != std::end(creature.KillCredit))
+                if (objective.kind == QuestObjectiveKind::Kill &&
+                    (entry == objective.entry || std::find(std::begin(creature.KillCredit),
+                        std::end(creature.KillCredit), objective.entry) != std::end(creature.KillCredit)))
                 {
                     sources[objective.id].insert(entry);
                     entries.insert(entry);
                 }
     }
-    // Bound startup work; never silently publish a truncated plan.
+    // Bound lazy plan work; never silently publish a truncated plan.
     if (entries.size() + gameObjectEnders.size() > 256)
     {
         data.error = QuestPlanReason::DataLimit;
         return data;
     }
-    data.error = QuestPlanReason::None;
     if (entries.empty() && gameObjectEnders.empty())
         return data;
     if (!entries.empty())

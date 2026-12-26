@@ -79,6 +79,45 @@ void QuestAcquireHistory::Accepted(uint32_t quest)
     std::erase_if(_entries, [quest](Entry const& entry) { return entry.route.quest == quest; });
 }
 
+void QuestAcquireHistory::Failed(uint32_t quest, uint32_t now, uint32_t cooldownMs)
+{
+    if (!quest)
+        return;
+    auto it = std::find_if(_failures.begin(), _failures.end(),
+        [quest](Failure const& failure) { return failure.quest == quest; });
+    if (it == _failures.end())
+    {
+        if (_failures.size() == 64)
+            _failures.erase(_failures.begin());
+        _failures.push_back({quest, 0, 0, false});
+        it = _failures.end() - 1;
+    }
+    ++it->failures;
+    if (it->failures >= 4)
+    {
+        it->denied = true;
+        it->until = now;
+        return;
+    }
+    uint32_t delay = std::clamp(cooldownMs, 60000u, 3600000u);
+    for (uint32_t i = 1; i < it->failures; ++i)
+        delay = std::min(delay * 2, 36000000u);
+    it->until = now + delay;
+}
+
+void QuestAcquireHistory::Succeeded(uint32_t quest)
+{
+    std::erase_if(_failures, [quest](Failure const& failure) { return failure.quest == quest; });
+}
+
+bool QuestAcquireHistory::Blocked(uint32_t quest, uint32_t now) const
+{
+    for (Failure const& failure : _failures)
+        if (failure.quest == quest)
+            return failure.denied || static_cast<int32_t>(now - failure.until) < 0;
+    return false;
+}
+
 std::optional<uint32_t> SelectScheduledQuest(std::vector<ScheduledQuestCandidate> const& candidates,
     bool allowAcquire)
 {

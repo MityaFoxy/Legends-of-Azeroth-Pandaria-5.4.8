@@ -201,7 +201,13 @@ int main()
     obj.Type = QUEST_OBJECTIVE_ITEM;
     Quest mixed = quest;
     mixed.objectives.push_back({11, 42, QUEST_OBJECTIVE_MONSTER, 1, 201, 5, 0, {}, {}});
-    assert(!Supported(mixed, true));
+    assert(Supported(mixed, true));
+    Quest mixedObject = quest;
+    mixedObject.objectives.push_back({12, 42, QUEST_OBJECTIVE_GAMEOBJECT, 1, 202, 1, 0, {}, {}});
+    assert(Supported(mixedObject, true));
+    mixedObject.objectives[0].Type = QUEST_OBJECTIVE_ITEM;
+    assert(Supported(mixedObject, true));
+    assert(!Supported(mixedObject));
     obj.Type = QUEST_OBJECTIVE_GAMEOBJECT;
     assert(!Supported(quest, true)); // First object slice requires exactly one credit.
     obj.Amount = 1;

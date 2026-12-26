@@ -14,21 +14,56 @@
 #include "Creature.h"
 #include "DBCStores.h"
 #include "Log.h"
+#include "MoveSpline.h"
+#include "ObjectMgr.h"
 #include "Player.h"
+#include "PlayerAreaTrigger.h"
 #include "PlayerbotAI.h"
 #include "Timer.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace BotLife
 {
 namespace
 {
+std::optional<QuestSpawn> NearestInteractCandidate(QuestPlanData const& data, QuestPlan const& plan,
+    QuestPlayerSnapshot const& player, std::unordered_set<uint32_t> const& excluded)
+{
+    std::optional<QuestSpawn> best;
+    double bestDistance = std::numeric_limits<double>::infinity();
+    size_t const count = std::min(data.objectives.size(), plan.objectives.size());
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (data.objectives[i].kind != QuestObjectiveKind::GameObject || !plan.objectives[i].remaining)
+            continue;
+        auto candidate = FindNearestQuestSpawn(data.objectives[i].candidates, player, &excluded);
+        if (!candidate)
+            continue;
+        double const dx = double(candidate->x) - player.x;
+        double const dy = double(candidate->y) - player.y;
+        double const dz = double(candidate->z) - player.z;
+        double const distance = dx * dx + dy * dy + dz * dz;
+        if (!std::isfinite(distance))
+            continue;
+        if (distance < bestDistance || (distance == bestDistance && best && candidate->guid < best->guid))
+        {
+            best = candidate;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
 class QuestExecutor final : public ActivityExecutor
 {
 public:
-    QuestExecutor(PlayerbotAI& ai, QuestPlanData const& data, std::optional<QuestSpawn> const& starter)
-        : _data(data), _scheduledStarter(starter), _hunt(ai), _movement(ai, [this] { return _hunt.Safety().RouteSafe(); }),
+    QuestExecutor(PlayerbotAI& ai, QuestPlanData const& data, std::optional<QuestSpawn> const& starter,
+        bool observeExplore)
+        : _data(data), _scheduledStarter(starter), _observeExplore(observeExplore), _hunt(ai),
+          _movement(ai, [this] { return _hunt.Safety().RouteSafe(); }),
           _travel(_movement), _preparation(ai, _hunt.Safety()), _clearance(ai, _hunt) { }
     ActivityType GetType() const override { return ActivityType::Quest; }
     void Start(PlayerbotAI& ai) override
@@ -114,6 +149,9 @@ public:
                 return Fail("native-completion-timeout");
             return ActivityResult::Running;
         }
+        if (_observeExplore && _stage == QuestPlanStage::Explore && plan.objectives.front().candidate &&
+            ObserveExploreCrossing(bot, *plan.objectives.front().candidate))
+            return ActivityResult::Running;
         if (_clearance.Active())
         {
             ClearanceResult const result = _clearance.Update(elapsed);
@@ -239,7 +277,7 @@ public:
                 if (_visits >= 128)
                     return Fail("target-limit");
                 auto const excluded = ExcludedSpawns();
-                _target = FindNearestQuestSpawn(_data.objectives.front().candidates, player, &excluded);
+                _target = NearestInteractCandidate(_data, plan, player, excluded);
             }
             if (!_target)
             {
@@ -478,8 +516,34 @@ public:
         // the now-idle movement slot.
         return _travelling || _looting || _waitingSafety || _preparation.HoldsNonCombat() || _clearance.HoldsNonCombat();
     }
+    char const* FailureReason() const override { return _reason; }
 
 private:
+    bool ObserveExploreCrossing(Player& bot, QuestSpawn const& area)
+    {
+        auto const* trigger = sAreaTriggerStore.LookupEntry(area.entry);
+        if (!trigger)
+            return false;
+        if (!bot.IsInAreaTrigger(trigger))
+        {
+            _exploreOutsideSpline.reset();
+            if (!bot.movespline->Finalized())
+                _exploreOutsideSpline = bot.movespline->GetId();
+            return false;
+        }
+        bool const crossed = _exploreOutsideSpline && *_exploreOutsideSpline == bot.movespline->GetId();
+        _exploreOutsideSpline.reset();
+        if (!crossed)
+            return false;
+        auto const* quests = sObjectMgr->GetQuestsForAreaTrigger(area.entry);
+        if (!quests || !quests->count(_data.questId))
+            return false;
+        ProcessPlayerAreaTrigger(&bot, area.entry, true);
+        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=area-entry trigger={} spline={}",
+            _guid, _data.questId, area.entry, bot.movespline->GetId());
+        return true;
+    }
+
     void StartTravel(TravelTarget const& target)
     {
         // Quest legs can span several hundred yards at low level; keep the
@@ -673,6 +737,7 @@ private:
         _travelling = _engaged = _looting = _visitCounted = _detouring = false;
         _engagedGuid = {};
         _target.reset();
+        _exploreOutsideSpline.reset();
         _hunt.Safety().SetTarget(0);
     }
     void RetireTarget()
@@ -711,6 +776,7 @@ private:
     }
     QuestPlanData const& _data;
     std::optional<QuestSpawn> _scheduledStarter;
+    bool _observeExplore = false;
     QuestHunt _hunt;
     NativeTravelMovement _movement;
     TravelExecutor _travel;
@@ -736,6 +802,7 @@ private:
     uint32 _routeProgressAt = 0;
     float _routeX = 0, _routeY = 0, _routeZ = 0;
     std::optional<uint32> _exploreArrived;
+    std::optional<uint32> _exploreOutsideSpline;
     bool _leavingExplore = false;
     bool _routeObserved = false;
     uint32 _safetyAt = 0, _safetyDelay = 5000;
@@ -748,13 +815,19 @@ private:
 }
 
 std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data,
+    std::optional<QuestSpawn> const& starter, bool observeExplore)
+{
+    return std::make_unique<QuestExecutor>(ai, data, starter, observeExplore);
+}
+
+std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data,
     std::optional<QuestSpawn> const& starter)
 {
-    return std::make_unique<QuestExecutor>(ai, data, starter);
+    return MakeQuestExecutor(ai, data, starter, false);
 }
 
 std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data)
 {
-    return MakeQuestExecutor(ai, data, std::nullopt);
+    return MakeQuestExecutor(ai, data, std::nullopt, false);
 }
 }

@@ -72,4 +72,23 @@ int main()
     assert(history.BudgetExpired(route, 1500, 1500, ++now, cooldown) == 3 * cooldown);
     history.Accepted(route.quest);
     assert(history.Remaining(route, 1500, now) == 0);
+
+    QuestAcquireHistory failures;
+    uint32_t const failure = 100000;
+    failures.Failed(77, failure, cooldown);
+    assert(failures.Blocked(77, failure));
+    assert(failures.Blocked(77, failure + cooldown - 1));
+    assert(!failures.Blocked(77, failure + cooldown));
+    assert(!failures.Blocked(78, failure));
+    failures.Failed(77, failure + cooldown, cooldown); // second consecutive failure: 2x cooldown
+    assert(failures.Blocked(77, failure + cooldown + 2 * cooldown - 1));
+    assert(!failures.Blocked(77, failure + cooldown + 2 * cooldown));
+    failures.Failed(77, failure + 3 * cooldown, cooldown); // third: 4x cooldown
+    assert(failures.Blocked(77, failure + 3 * cooldown + 4 * cooldown - 1));
+    assert(!failures.Blocked(77, failure + 7 * cooldown));
+    failures.Failed(77, failure + 7 * cooldown, cooldown); // fourth: local per-bot denylist
+    assert(failures.Blocked(77, failure + 100000000));
+    assert(!failures.Blocked(78, failure + 100000000));
+    failures.Succeeded(77);
+    assert(!failures.Blocked(77, failure));
 }

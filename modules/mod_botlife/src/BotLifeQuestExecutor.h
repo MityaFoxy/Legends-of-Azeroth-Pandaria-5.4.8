@@ -10,5 +10,7 @@ namespace BotLife
 std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data);
 std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data,
     std::optional<QuestSpawn> const& starter);
+std::unique_ptr<ActivityExecutor> MakeQuestExecutor(PlayerbotAI& ai, QuestPlanData const& data,
+    std::optional<QuestSpawn> const& starter, bool observeExplore);
 }
 #endif

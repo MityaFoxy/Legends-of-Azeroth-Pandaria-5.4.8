@@ -45,9 +45,16 @@ struct QuestPlanData
     std::vector<QuestSpawn> starters, enders;
     std::vector<QuestObjectiveData> objectives;
 
-    bool HasExploreObjective() const { return !objectives.empty() && objectives.front().kind == QuestObjectiveKind::Explore; }
-    bool HasLootObjective() const { return !objectives.empty() && objectives.front().kind == QuestObjectiveKind::Loot; }
-    bool HasObjectObjective() const { return !objectives.empty() && objectives.front().kind == QuestObjectiveKind::GameObject; }
+    bool HasKind(QuestObjectiveKind kind) const
+    {
+        for (QuestObjectiveData const& objective : objectives)
+            if (objective.kind == kind)
+                return true;
+        return false;
+    }
+    bool HasExploreObjective() const { return HasKind(QuestObjectiveKind::Explore); }
+    bool HasLootObjective() const { return HasKind(QuestObjectiveKind::Loot); }
+    bool HasObjectObjective() const { return HasKind(QuestObjectiveKind::GameObject); }
 };
 
 struct QuestPlayerSnapshot

@@ -24,13 +24,19 @@ AiPlayerbot.BotLife.StubActivityDuration = 10000
 # OutingCooldown forbids starting a new outing after success/failure. Leisure
 # is independent of resource recovery; unavailable leisure yields bounded FREE.
 # Cooldowns are per live context; they are not persisted across logout/reset yet.
-# QuestIds is a comma-separated allowlist (without spaces, up to 4096 ids) of
-# supported ordinary kill and single-item loot quests. When non-empty, scheduler
-# QUEST chooses deterministically, preferring an already active quest over
-# acquiring a new one, then runs the existing native executor.
+# QuestIds is an optional explicit override/debug filter (comma-separated,
+# without spaces, up to 4096 ids). Empty or "*" enables automatic discovery:
+# the bot reads its active quest log and eligible quest-giver NPCs within
+# 150 yd on its current map, then lazily loads only bounded plans it needs (128 cached
+# quest plans, at most 8 map indexes with 512 giver entries each). No full
+# quest catalog is loaded at startup. Automatic selection applies native
+# level/race/class/chain/log checks plus non-grey, non-repeatable/seasonal,
+# solo ordinary kill/loot/object/explore filters, and keeps per-bot failure
+# cooldown/denylist memory instead of growing a global allowlist.
+# Scheduler QUEST still chooses deterministically (TurnIn, Hunt, AwaitCompletion,
+# Acquire; nearest target, then quest id) and runs the same native executor.
 # Selection is same-map/phase and fail-closed; no teleport, force-completion or
-# quest reset. Changing QuestIds requires a restart. An empty list keeps the
-# non-invasive timed QUEST window (diagnostic, not a completed real quest).
+# quest reset. Changing QuestIds requires a restart.
 # TOWN uses only loaded, safe repair NPCs within 150 yd; no distant city routing.
 # Isolated console login supports 1..10 configured BotGuids with all one-shot
 # modes OFF and RandomBotAutologin=0. Each botlife-test-login requests the next
@@ -108,7 +114,8 @@ AiPlayerbot.BotLife.QuestAcquire.QuestId = 0
 # Native combat/credit only; no force-complete, quest reset, teleport or item deletion.
 # Each assignment can explore one unphased spherical quest area linked by areatrigger_involvedrelation.
 # The core credits an observed crossing during server-controlled movement.
-# Native turn-in after Complete and live ender revalidation. No choice/package rewards yet.
+# Native turn-in after Complete and live ender revalidation. Choice item
+# rewards are selected natively when inventory allows; package rewards fail closed.
 # Already rewarded / removed / failed quests terminate without reacquisition.
 # Quest work: 30 minutes excluding death recovery, with an absolute 45-minute cap.
 # Hunt: 180 seconds without actual objective progress;

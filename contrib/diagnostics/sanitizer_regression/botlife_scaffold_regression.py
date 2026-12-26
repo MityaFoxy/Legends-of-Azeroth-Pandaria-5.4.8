@@ -118,6 +118,11 @@ assert "InterruptReason::BudgetExpired" in scheduled_quest
 assert "catalogsByMap" in scheduled_quest
 assert "LoadQuestPlanData(questId, true)" in scheduled_quest
 assert "MaxScheduledQuestIds = 4096" in scheduled_quest
+assert "autoDiscover" in scheduled_quest
+assert "MaxPlanCacheEntries = 128" in scheduled_quest
+assert "MaxMapIndexEntries = 512" in scheduled_quest
+assert "QuickQuestAllowed" in scheduled_quest
+assert "QuestIds" in config and "Empty or \"*\"" in config
 for forbidden in ("TeleportTo(", "CompleteQuest(", "RewardQuest(", "KilledMonsterCredit(", "SetHealth(", "SetPower("):
     assert forbidden not in scheduled_quest, f"Scheduled quest bypasses native mechanics: {forbidden}"
 

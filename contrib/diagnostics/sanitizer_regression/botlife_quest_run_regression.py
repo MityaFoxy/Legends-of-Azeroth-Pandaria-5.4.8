@@ -70,8 +70,11 @@ struct DamageStats {
 struct Motion { uint32 type=0; uint32 GetCurrentMovementGeneratorType() const { return type; } };
 struct Spline { uint32 id=1; uint32 GetId() const { return id; } bool done=true; bool Finalized() const { return done; } };
 enum QuestStatus { QUEST_STATUS_NONE, QUEST_STATUS_INCOMPLETE, QUEST_STATUS_COMPLETE, QUEST_STATUS_FAILED, QUEST_STATUS_REWARDED };
+constexpr uint32 QUEST_REWARD_CHOICES_COUNT=6;
 struct Quest {
     bool party=false; uint32 choices=0,package=0;
+    uint32 RewardChoiceItemId[QUEST_REWARD_CHOICES_COUNT]={};
+    uint32 RewardChoiceItemCount[QUEST_REWARD_CHOICES_COUNT]={};
     bool HasFlag(uint32) const { return party; }
     uint32 GetRewChoiceItemsCount() const { return choices; }
     uint32 GetQuestPackageID() const { return package; }
@@ -176,7 +179,7 @@ struct Player : DamageStats {
     void UpdateAllowedPositionZ(float, float, float&) const { }
     bool world=true,removing=false,group=false,combat=false,casting=false,autorepeat=false,mounted=false;
     bool visible=true,los=true,validAttack=true,interact=true,eligibleReward=true,inventory=true,rewardEffect=true;
-    uint32 state=0,rewards=0,accepts=0,checks=0,inventoryChecks=0,lootAttempts=0;
+    uint32 state=0,rewards=0,accepts=0,checks=0,inventoryChecks=0,lootAttempts=0,lastReward=0;
     float health=100,mana=100;
     bool usesMana=false;
     bool usableOffhand=false;
@@ -221,7 +224,7 @@ struct Player : DamageStats {
     uint32 FindQuestSlot(uint32) const { return GetQuestRewardStatus(1)?MAX_QUEST_LOG_SIZE:0; }
     bool CanRewardQuest(Quest const*,bool) { ++checks; return eligibleReward; }
     bool CanRewardQuest(Quest const*,uint32,bool) { ++inventoryChecks; return inventory; }
-    void RewardQuest(Quest const*,uint32,WorldObject*) { ++rewards; if(rewardEffect) snapshot.progress=BotLife::QuestProgress::Rewarded; }
+    void RewardQuest(Quest const*,uint32 reward,WorldObject*) { ++rewards; lastReward=reward; if(rewardEffect) snapshot.progress=BotLife::QuestProgress::Rewarded; }
 };
 using Unit=Creature;
 struct TargetValue { Unit* value=nullptr; Unit* Get() { return value; } void Set(Unit* p) { value=p; } };
@@ -429,6 +432,12 @@ int main() {
         connectedAI=connectedAI2=nullptr;
         exploreRuns.clear();
     }
+    { Scene s; s.data.objectives={{1,7,1,{{7,7,1,1,10,0,0}},QuestObjectiveKind::Explore}};
+      s.bot.snapshot.progress=QuestProgress::Active; areaEvents=0; s.bot.spline.done=false;
+      s.run=MakeQuestExecutor(s.ai,s.data,std::nullopt,true); s.run->Start(s.ai);
+      assert(s.tick()==ActivityResult::Running); // Observe an outside spline first.
+      s.bot.inside=true;
+      assert(s.tick()==ActivityResult::Running && areaEvents==1); }
     { Scene s; QuestHunt hunt(s.ai); RouteClearance clear(s.ai,hunt);
       assert(clear.Start(11)); assert(clear.Update(1)==ClearanceResult::Running && s.ai.attacks==1);
       clockMs+=29999; assert(clear.Update(1)==ClearanceResult::Running && s.bot.victim);
@@ -859,6 +868,17 @@ int main() {
       s.ender.isGameObject=true; char const* reason=nullptr;
       assert(TryTurnInQuest(s.bot,s.data,s.ender,reason) && s.bot.rewards==1);
       assert(s.bot.checks==1 && s.bot.inventoryChecks==1); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      manager.quest.choices=1;
+      manager.quest.RewardChoiceItemId[0]=1001; manager.quest.RewardChoiceItemCount[0]=2;
+      char const* reason=nullptr;
+      assert(TryTurnInQuest(s.bot,s.data,s.ender,reason) && s.bot.rewards==1 && s.bot.lastReward==1001); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      manager.quest.choices=1;
+      manager.quest.RewardChoiceItemId[0]=1001; manager.quest.RewardChoiceItemCount[0]=2;
+      s.bot.inventory=false; char const* reason=nullptr;
+      assert(!TryTurnInQuest(s.bot,s.data,s.ender,reason) && !s.bot.rewards);
+      assert(std::string(reason)=="reward-choice-unavailable"); }
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100; s.bot.rewardEffect=false;
       s.start(); assert(s.tick()==ActivityResult::Failed && s.bot.rewards==1);
       s.tick(); assert(s.bot.rewards==1); }

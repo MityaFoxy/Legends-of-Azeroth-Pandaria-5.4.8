@@ -77,15 +77,24 @@ char const* QuestObjectApproachRejection(Player& bot, GameObject const* object)
 
 QuestObjectUseResult TryUseQuestObject(Player& bot, GameObject& object, QuestPlanData const& data)
 {
-    QuestObjectiveData const& objective = data.objectives.front();
-    uint32 const before = bot.GetQuestObjectiveCounter(objective.id);
-    if (bot.GetQuestStatus(data.questId) != QUEST_STATUS_INCOMPLETE || before >= objective.amount)
+    if (bot.GetQuestStatus(data.questId) != QUEST_STATUS_INCOMPLETE)
         return {"object-objective-inactive"};
+    QuestObjectiveData const* objective = nullptr;
+    for (QuestObjectiveData const& candidate : data.objectives)
+        if (candidate.kind == QuestObjectiveKind::GameObject && candidate.entry == object.GetEntry() &&
+            bot.GetQuestObjectiveCounter(candidate.id) < candidate.amount)
+        {
+            objective = &candidate;
+            break;
+        }
+    if (!objective)
+        return {"object-objective-inactive"};
+    uint32 const before = bot.GetQuestObjectiveCounter(objective->id);
     if (!bot.GetSession() || !bot.IsAlive() || bot.GetGroup() || bot.IsInCombat() || bot.IsMounted() ||
         bot.HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_LOST_CONTROL) || bot.IsNonMeleeSpellCasted(false))
         return {"object-interaction-blocked", true};
     GameObjectTemplate const* info = object.GetGOInfo();
-    if (!info || object.GetEntry() != objective.entry || object.GetOwnerGUID() || object.GetScriptId() || !object.AI() ||
+    if (!info || object.GetEntry() != objective->entry || object.GetOwnerGUID() || object.GetScriptId() || !object.AI() ||
         !IsSupportedQuestObject(*info, data.questId))
         return {"object-unsupported"};
     if (object.HasFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_LOCKED | GO_FLAG_INTERACT_COND | GO_FLAG_NOT_SELECTABLE))
@@ -99,6 +108,6 @@ QuestObjectUseResult TryUseQuestObject(Player& bot, GameObject& object, QuestPla
     WorldPackets::GameObject::GameObjUse request(WorldPacket(CMSG_GAMEOBJ_USE, 0));
     request.Guid = object.GetGUID();
     bot.GetSession()->HandleGameObjectUseOpcode(request);
-    return {bot.GetQuestObjectiveCounter(objective.id) > before ? "used" : "object-no-quest-progress"};
+    return {bot.GetQuestObjectiveCounter(objective->id) > before ? "used" : "object-no-quest-progress"};
 }
 }

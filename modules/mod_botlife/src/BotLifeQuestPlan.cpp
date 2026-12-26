@@ -57,6 +57,8 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         return reject(QuestPlanReason::MissingEnder);
 
     bool remaining = false;
+    bool remainingObject = false;
+    bool remainingExplore = false;
     for (QuestObjectiveData const& objective : data.objectives)
     {
         auto const counter = player.counters.find(objective.id);
@@ -66,6 +68,8 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         plan.objectives.push_back({objective.id, objective.entry, objective.amount, left,
             left ? FindNearestQuestSpawn(objective.candidates, player) : std::nullopt});
         remaining |= left != 0;
+        remainingObject |= left != 0 && objective.kind == QuestObjectiveKind::GameObject;
+        remainingExplore |= left != 0 && objective.kind == QuestObjectiveKind::Explore;
     }
     for (QuestObjectivePlan const& objective : plan.objectives)
         if (objective.remaining && !objective.candidate)
@@ -77,10 +81,10 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         plan.stage = QuestPlanStage::TurnIn;
     else if (!remaining)
         plan.stage = QuestPlanStage::AwaitCompletion;
-    else if (data.HasExploreObjective())
+    else if (remainingExplore)
         plan.stage = QuestPlanStage::Explore;
     else
-        plan.stage = data.HasObjectObjective() ? QuestPlanStage::Interact : QuestPlanStage::Hunt;
+        plan.stage = remainingObject ? QuestPlanStage::Interact : QuestPlanStage::Hunt;
     return plan;
 }
 

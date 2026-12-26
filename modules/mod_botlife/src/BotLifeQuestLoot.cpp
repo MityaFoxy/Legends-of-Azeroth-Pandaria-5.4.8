@@ -24,9 +24,17 @@ Creature* FindQuestCorpse(Player& bot, ObjectGuid guid, QuestSpawn const& target
 
 char const* TryLootQuestItem(Player& bot, Creature& corpse, QuestPlanData const& data)
 {
-    QuestObjectiveData const& objective = data.objectives.front();
-    if (bot.GetQuestStatus(data.questId) != QUEST_STATUS_INCOMPLETE ||
-        bot.GetQuestObjectiveCounter(objective.id) >= objective.amount)
+    if (bot.GetQuestStatus(data.questId) != QUEST_STATUS_INCOMPLETE)
+        return "loot-objective-inactive";
+    bool anyActive = false;
+    for (QuestObjectiveData const& objective : data.objectives)
+        if (objective.kind == QuestObjectiveKind::Loot &&
+            bot.GetQuestObjectiveCounter(objective.id) < objective.amount)
+        {
+            anyActive = true;
+            break;
+        }
+    if (!anyActive)
         return "loot-objective-inactive";
     if (!bot.GetSession() || !bot.IsAlive() || bot.GetGroup() || bot.IsInCombat() || bot.IsMounted() ||
         bot.HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_LOST_CONTROL) ||
@@ -37,7 +45,6 @@ char const* TryLootQuestItem(Player& bot, Creature& corpse, QuestPlanData const&
     if (!bot.IsWithinDistInMap(&corpse, INTERACTION_DISTANCE) || !bot.IsWithinLOSInMap(&corpse))
         return "loot-out-of-range";
 
-    uint32 const before = bot.GetQuestObjectiveCounter(objective.id);
     ObjectGuid const corpseGuid = corpse.GetGUID();
     bot.SendLoot(corpseGuid, LOOT_CORPSE);
     auto const& view = bot.GetLootView();
@@ -47,8 +54,10 @@ char const* TryLootQuestItem(Player& bot, Creature& corpse, QuestPlanData const&
     });
     if (opened == view.end())
         return "loot-view-refused";
+    ObjectGuid const viewGuid = opened->first;
 
     char const* reason = "loot-item-not-available";
+    bool looted = false;
     if (view.size() == 1)
     {
         Loot& loot = corpse.loot;
@@ -57,7 +66,17 @@ char const* TryLootQuestItem(Player& bot, Creature& corpse, QuestPlanData const&
         {
             QuestItem* questItem = nullptr;
             LootItem const* item = loot.LootItemInSlot(slot, &bot, &questItem);
-            if (!item || !questItem || item->itemid != objective.entry)
+            if (!item || !questItem)
+                continue;
+            QuestObjectiveData const* matching = nullptr;
+            for (QuestObjectiveData const& objective : data.objectives)
+                if (objective.kind == QuestObjectiveKind::Loot && objective.entry == item->itemid &&
+                    bot.GetQuestObjectiveCounter(objective.id) < objective.amount)
+                {
+                    matching = &objective;
+                    break;
+                }
+            if (!matching)
                 continue;
             ItemPosCountVec dest;
             if (bot.CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item->itemid, item->count) != EQUIP_ERR_OK)
@@ -65,14 +84,19 @@ char const* TryLootQuestItem(Player& bot, Creature& corpse, QuestPlanData const&
                 reason = "loot-storage-refused";
                 break;
             }
+            uint32 const before = bot.GetQuestObjectiveCounter(matching->id);
             WorldPackets::Loot::LootItem request(WorldPacket(CMSG_AUTOSTORE_LOOT_ITEM, 0));
-            request.guids.push_back(opened->first);
+            request.guids.push_back(viewGuid);
             request.lootSlots.push_back(uint8(slot));
             bot.GetSession()->HandleAutostoreLootItemOpcode(request);
-            reason = bot.GetQuestObjectiveCounter(objective.id) > before ? "looted" : "loot-no-quest-progress";
-            break;
+            if (bot.GetQuestObjectiveCounter(matching->id) > before)
+                looted = true;
+            else
+                reason = "loot-no-quest-progress";
         }
     }
+    if (looted)
+        reason = "looted";
 
     // Native storage can run hooks. Only the GUID survives across the call.
     WorldPackets::Loot::LootRelease release(WorldPacket(CMSG_LOOT_RELEASE, 0));

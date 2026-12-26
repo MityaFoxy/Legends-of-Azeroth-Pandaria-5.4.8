@@ -50,6 +50,8 @@ public:
     virtual bool IsDeathRecoveryExpired() const { return false; }
     virtual void Interrupt(PlayerbotAI& botAI, InterruptReason reason) = 0;
     virtual void Finish(PlayerbotAI& botAI, ActivityResult result) = 0;
+    // Optional diagnostic reason for a bounded failure; never retained as a pointer.
+    virtual char const* FailureReason() const { return nullptr; }
     // True only while the executor still owns its non-combat movement.
     virtual bool ControlsMovement() const { return false; }
     // A deliberate service wait may yield non-combat actions without owning a

@@ -11,6 +11,17 @@
 
 namespace BotLife
 {
+namespace
+{
+bool HasRewardChoice(Quest const& quest)
+{
+    for (uint32_t i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
+        if (quest.RewardChoiceItemId[i] && quest.RewardChoiceItemCount[i])
+            return true;
+    return false;
+}
+}
+
 char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
 {
     if (data.error != QuestPlanReason::None)
@@ -25,9 +36,10 @@ char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
         return "missing-or-broken-quest";
     if (bot.GetGroup() || quest->HasFlag(QUEST_FLAGS_PARTY_ACCEPT))
         return "group-quest-unsupported";
-    // Reward-choice policy and package rewards require a separate implementation.
-    if (quest->GetRewChoiceItemsCount() || quest->GetQuestPackageID())
-        return "reward-choice-unsupported";
+    if (quest->GetQuestPackageID())
+        return "reward-package-unsupported";
+    if (quest->GetRewChoiceItemsCount() && !HasRewardChoice(*quest))
+        return "reward-choice-unavailable";
     if (player.progress == QuestProgress::Failed)
         return "failed-quest";
     return nullptr;
@@ -85,9 +97,30 @@ bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& en
     Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
     reason = "native-reward-denied";
     // The reward-ID overload checks inventory only in this core. Both checks are required.
-    if (!quest || !bot.CanRewardQuest(quest, false) || !bot.CanRewardQuest(quest, uint32(0), false))
+    if (!quest || !bot.CanRewardQuest(quest, false))
         return false;
-    bot.RewardQuest(quest, 0, questGiver); // Native reward, persistence, scripts and questgiver AI.
+    uint32_t reward = 0;
+    if (quest->GetRewChoiceItemsCount())
+    {
+        reason = "reward-choice-unavailable";
+        for (uint32_t i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
+        {
+            uint32_t const item = quest->RewardChoiceItemId[i];
+            if (!item || !quest->RewardChoiceItemCount[i])
+                continue;
+            if (bot.CanRewardQuest(quest, item, false))
+            {
+                reward = item;
+                break;
+            }
+        }
+        if (!reward)
+            return false;
+        reason = "native-reward-denied";
+    }
+    if (!bot.CanRewardQuest(quest, reward, false))
+        return false;
+    bot.RewardQuest(quest, reward, questGiver); // Native reward, persistence, scripts and questgiver AI.
     // No live pointer is dereferenced after callbacks.
     reason = "reward-not-confirmed";
     if (!bot.GetQuestRewardStatus(data.questId) || bot.FindQuestSlot(data.questId) < MAX_QUEST_LOG_SIZE)
