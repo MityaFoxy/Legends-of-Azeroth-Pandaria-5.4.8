@@ -321,6 +321,34 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.row(200)["max_combat_pause_seconds"], 100)
         self.observer.validate(self.when(200), profile)
 
+    def test_queue_activities_and_accepted_instance_world_are_observed(self):
+        self.start(0, "BATTLEGROUND")
+        self.emit(0, "battleground guid=1138 event=queue type=32 budget_ms=120000")
+        self.emit(10, "battleground guid=1138 event=accept slot=0")
+        self.life(20, "transition=BATTLEGROUND->FREE reason=world-changed result=interrupted duration_ms=20000")
+        self.start(110, "FREE")
+        row = self.row(120)
+        self.assertEqual(row["seconds"]["INSTANCE"], 90)
+        self.assertEqual(row["seconds"]["FREE"], 10)
+        self.assertEqual(row["seconds"].get("UNOBSERVED", 0), 0)
+        self.assertEqual((row["battleground_queues"], row["battleground_accepts"]), (1, 1))
+
+        self.life(120, "transition=FREE->DUNGEON reason=break-choice result=completed duration_ms=10000")
+        self.start(120, "DUNGEON")
+        self.emit(120, "dungeon guid=1138 event=queue queue_id=1 dungeons=1 role=8 budget_ms=120000")
+        self.emit(130, "dungeon guid=1138 event=proposal-accept proposal=7")
+        self.emit(131, "dungeon guid=1138 event=finish result=failed reason=dungeon-proposal-declined duration_ms=11000")
+        self.life(131, "transition=DUNGEON->LEISURE reason=quest-failed result=failed duration_ms=11000")
+        self.start(131, "LEISURE")
+        row = self.row(140)
+        self.assertEqual((row["dungeon_queues"], row["dungeon_proposal_accepts"]), (1, 1))
+        self.assertEqual(row["refusals"]["DUNGEON:dungeon-proposal-declined"], 1)
+
+    def test_queue_request_requires_matching_active_activity(self):
+        self.start(0, "LEISURE")
+        with self.assertRaisesRegex(RuntimeError, "Queue request"):
+            self.emit(1, "battleground guid=1138 event=queue type=32 budget_ms=120000")
+
     def test_candidate_roster_and_desync_support_ten_bots(self):
         header = "distance\tguid\tname\tclass\tlevel\tmap\tquest\tquestLevel\ttitle\thp\tspec\n"
         guids = list(range(101, 111))

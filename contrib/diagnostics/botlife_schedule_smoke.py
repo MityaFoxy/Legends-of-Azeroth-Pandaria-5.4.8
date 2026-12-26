@@ -106,6 +106,13 @@ def main():
     parser.add_argument("--seconds", type=int, default=240)
     parser.add_argument("--expected-character-db", required=True)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--battleground-enabled", action="store_true")
+    parser.add_argument("--battleground-duration", type=int, default=600000)
+    parser.add_argument("--battleground-cooldown", type=int, default=600000)
+    parser.add_argument("--dungeon-enabled", action="store_true")
+    parser.add_argument("--dungeon-duration", type=int, default=600000)
+    parser.add_argument("--dungeon-cooldown", type=int, default=600000)
+    parser.add_argument("--leisure-emote", action="store_true")
     args = parser.parse_args()
     guids = sorted(set(map(int, args.guids.split(","))))
     quest_ids = args.quest_ids if args.quest_ids is not None else [args.quest_id]
@@ -116,6 +123,13 @@ def main():
         parser.error(f"Require fresh absolute run directory and 180..{max_seconds} seconds")
     if args.profile == "quest-life" and args.seconds < 600:
         parser.error("quest-life requires at least 600 seconds for work and cooldown")
+    for name, value, low, high in (
+            ("battleground duration", args.battleground_duration, 30000, 3600000),
+            ("battleground cooldown", args.battleground_cooldown, 60000, 3600000),
+            ("dungeon duration", args.dungeon_duration, 30000, 3600000),
+            ("dungeon cooldown", args.dungeon_cooldown, 60000, 3600000)):
+        if not low <= value <= high:
+            parser.error(f"Require {name} in {low}..{high} seconds*1000")
     os.umask(0o077)
     args.run.mkdir(parents=True, exist_ok=False)
     logs = args.run / "Logs"
@@ -202,6 +216,13 @@ def main():
                    quest_ids=quest_ids, profile_name=args.profile, cooldown_seconds=cooldown_ms / 1000,
                    candidate_matches=candidates,
                    acceptance_profile=profile, log_timezone="UTC",
+                   queue_profile={ "battleground_enabled": args.battleground_enabled,
+                       "battleground_duration_ms": args.battleground_duration,
+                       "battleground_cooldown_ms": args.battleground_cooldown,
+                       "dungeon_enabled": args.dungeon_enabled,
+                       "dungeon_duration_ms": args.dungeon_duration,
+                       "dungeon_cooldown_ms": args.dungeon_cooldown,
+                       "leisure_emote": args.leisure_emote },
                    binary=str(args.binary), binary_sha256=hashlib.file_digest(args.binary.open("rb"), "sha256").hexdigest(),
                    revision=subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip(),
                    limits="Bounded scheduler smoke; a no-eligible probe is not executed quest work. No forced combat, teleport, equipment grant or quest reset. Native saves persist on test DB."))
@@ -229,6 +250,13 @@ def main():
             "AiPlayerbot.BotLife.Scheduler.DurationJitter": "5000", "AiPlayerbot.BotLife.Scheduler.OutingCooldown": str(cooldown_ms),
             "AiPlayerbot.BotLife.Scheduler.LeisureDuration": "30000", "AiPlayerbot.BotLife.Scheduler.Walk.Enabled": "1",
             "AiPlayerbot.BotLife.Scheduler.Walk.Duration": "60000",
+            "AiPlayerbot.BotLife.Scheduler.Leisure.Emote": "1" if args.leisure_emote else "0",
+            "AiPlayerbot.BotLife.Scheduler.Battleground.Enabled": "1" if args.battleground_enabled else "0",
+            "AiPlayerbot.BotLife.Scheduler.Battleground.Duration": str(args.battleground_duration),
+            "AiPlayerbot.BotLife.Scheduler.Battleground.Cooldown": str(args.battleground_cooldown),
+            "AiPlayerbot.BotLife.Scheduler.Dungeon.Enabled": "1" if args.dungeon_enabled else "0",
+            "AiPlayerbot.BotLife.Scheduler.Dungeon.Duration": str(args.dungeon_duration),
+            "AiPlayerbot.BotLife.Scheduler.Dungeon.Cooldown": str(args.dungeon_cooldown),
         })
         for name, text in (("worldserver", world), ("playerbots", bots), ("botlife", life)):
             (args.run / f"{name}.conf").write_text(text)

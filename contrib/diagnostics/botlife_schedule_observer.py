@@ -18,6 +18,7 @@ class ActivityGap:
     following: str
     reason: str
     result: str
+    previous: str = ""
     ended: datetime.datetime | None = None
     matched_transition: bool = False
 
@@ -40,6 +41,10 @@ class ActivityGap:
                 if revived > start:
                     yield start, revived, "DEATH"
                     start = revived
+        if self.result == "interrupted" and self.previous in ("BATTLEGROUND", "DUNGEON"):
+            if start < end:
+                yield start, end, "INSTANCE"
+            return
         if start < end:
             yield start, end, "UNOBSERVED"
 
@@ -54,6 +59,8 @@ class ScheduleObserver:
                                max_combat_pause_seconds=0.0,
                                quest_selections=0, quests_started=0, quests_completed=0,
                                quest_failures=Counter(), refusals=Counter(), activity_starts=Counter(),
+                               battleground_queues=0, dungeon_queues=0, leisure_emotes=0,
+                               battleground_accepts=0, dungeon_proposal_accepts=0,
                                objective_progress_events=Counter(), objective_counts={},
                                max_outing_active_ms=0, max_outing_wall_seconds=0, travel_commands=0) for guid in guids}
         self.states = {guid: dict(activity=None, paused=False, native_quest=False, selected=False, ready_executor=False,
@@ -176,12 +183,12 @@ class ScheduleObserver:
                 state["quest_active_seconds"] = 0.0
             state["activity"] = None
             state["paused"] = False
-            state["gap"] = ActivityGap(when, following, fields["reason"], fields["result"])
+            state["gap"] = ActivityGap(when, following, fields["reason"], fields["result"], previous)
         elif "BotLife bot=" in line and fields.get("event") == "start":
             if state["activity"] is not None:
                 raise RuntimeError("Activity replaced without a lifecycle transition")
             activity = fields["activity"]
-            if activity not in ("FREE", "QUEST", "TOWN", "REST", "WALK", "LEISURE"):
+            if activity not in ("FREE", "QUEST", "TOWN", "REST", "WALK", "LEISURE", "BATTLEGROUND", "DUNGEON"):
                 raise RuntimeError("Unknown activity")
             if state["gap"] is not None:
                 state["gap"].close(when, activity, fields["reason"])
@@ -239,6 +246,27 @@ class ScheduleObserver:
                     row["walks"] += 1
                 elif fields.get("activity") == "LEISURE":
                     row["leisure"] += 1
+        elif "BotLife battleground " in line or "BotLife dungeon " in line:
+            label = "BATTLEGROUND" if "BotLife battleground " in line else "DUNGEON"
+            if measured and fields.get("event") == "queue":
+                if label == "BATTLEGROUND":
+                    row["battleground_queues"] += 1
+                    if fields.get("result") is None and state["activity"] != "BATTLEGROUND":
+                        raise RuntimeError("Queue request outside active queue activity")
+                else:
+                    row["dungeon_queues"] += 1
+                    if fields.get("result") is None and state["activity"] != "DUNGEON":
+                        raise RuntimeError("Queue request outside active queue activity")
+            elif measured and fields.get("event") == "accept" and label == "BATTLEGROUND":
+                row["battleground_accepts"] += 1
+            elif measured and fields.get("event") == "proposal-accept" and label == "DUNGEON":
+                row["dungeon_proposal_accepts"] += 1
+            elif measured and fields.get("event") == "finish" and fields.get("result") == "failed":
+                row["refusals"][label + ":" + fields.get("reason", "unknown")] += 1
+            elif measured and fields.get("event") == "cancel":
+                row["refusals"][label + ":cancel-" + fields.get("reason", "unknown")] += 1
+        elif measured and "BotLife leisure " in line and fields.get("event") == "emote":
+            row["leisure_emotes"] += 1
 
     def summary(self, when):
         result = {}
