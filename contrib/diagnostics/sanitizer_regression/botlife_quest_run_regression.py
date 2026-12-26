@@ -658,7 +658,8 @@ int main() {
       assert(s.tick()==ActivityResult::Running && NativeTravelMovement::moves==1);
       assert(s.tick(44999)==ActivityResult::Running && NativeTravelMovement::moves==1);
       assert(s.tick(1)==ActivityResult::Running && NativeTravelMovement::moves==2);
-      for(int i=0;i<20;++i) assert(s.tick(5000)==ActivityResult::Running);
+      for(int i=0;i<12;++i) assert(s.tick(5000)==ActivityResult::Running);
+      assert(s.tick(5000)==ActivityResult::Failed);
       assert(NativeTravelMovement::moves==2 && !s.ai.attacks && !s.bot.rewards); }
     // A threat discovered on an already owned route also defers, rather
     // than permanently retiring, the quest target.

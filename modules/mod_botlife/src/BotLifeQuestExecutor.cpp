@@ -138,6 +138,8 @@ public:
             ClearTarget();
             _stage = plan.stage;
             _detourAttempts = 0; // Each journey stage gets its own bounded search.
+            _detourWaits = 0;
+            _noSafeSince = 0;
             _routeProgressAt = getMSTime();
             TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=stage stage={}",
                 _guid, _data.questId, ToString(_stage));
@@ -204,6 +206,7 @@ public:
                 _travel.Cancel();
                 _detouring = _travelling = false; // Retain the real quest target.
                 _detourAttempts = 0; // Reaching a waypoint renews the consecutive detour budget.
+                _detourWaits = 0;
                 TC_LOG_INFO("playerbots.botlife", "BotLife detour guid={} event=waypoint-reached", _guid);
             }
             else if (detour == TravelStatus::Failed || detour == TravelStatus::Cancelled)
@@ -246,12 +249,17 @@ public:
                 }
                 if (!_target)
                 {
+                    if (!_noSafeSince)
+                        _noSafeSince = getMSTime();
+                    if (GetMSTimeDiffToNow(_noSafeSince) >= 60000)
+                        return Fail("no-safe-quest-target");
                     if (!wasWaitingSafety)
                         TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=wait reason=no-safe-quest-target",
                             _guid, _data.questId);
                     WaitForSafety();
                     return ActivityResult::Running;
                 }
+                _noSafeSince = 0;
             }
             if (_hunt.CanEngage(*_target))
             {
@@ -710,15 +718,17 @@ private:
         auto point = _hunt.Safety().FindDetour(RouteTarget());
         if (!point)
         {
-            if (_hunt.Safety().DetourPending())
+            if (_hunt.Safety().DetourPending() && _detourWaits < 2)
             {
+                ++_detourWaits;
                 _travel.Cancel();
                 _travelling = false;
-                WaitForSafety(); // Preserve this target for the wider search, not clearance yet.
+                WaitForSafety(); // Preserve this target for one more search tick, then defer/clear.
                 return true;
             }
             return false;
         }
+        _detourWaits = 0;
         _travel.Cancel();
         _detourPoint = *point;
         TravelTarget waypoint = _context;
@@ -738,6 +748,8 @@ private:
         _engagedGuid = {};
         _target.reset();
         _exploreOutsideSpline.reset();
+        _detourWaits = 0;
+        _noSafeSince = 0;
         _hunt.Safety().SetTarget(0);
     }
     void RetireTarget()
@@ -789,6 +801,8 @@ private:
     bool _looting = false;
     QuestSpawn _detourPoint{};
     uint32 _detourAttempts = 0;
+    uint32 _detourWaits = 0;
+    uint32 _noSafeSince = 0;
     bool _detouring = false;
     std::unordered_set<uint32_t> _visited;
     std::unordered_set<uint32_t> _countedVisits;

@@ -236,6 +236,19 @@ double PlanDistanceSquared(QuestPlan const& plan, QuestPlayerSnapshot const& pla
         std::numeric_limits<double>::infinity();
 }
 
+double PlanMaxDistanceSquared(QuestPlan const& plan, QuestPlayerSnapshot const& player)
+{
+    if (plan.stage == QuestPlanStage::Acquire)
+        return plan.starter ? DistanceSquared(*plan.starter, player) : 0.0;
+    if (plan.stage == QuestPlanStage::TurnIn)
+        return plan.ender ? DistanceSquared(*plan.ender, player) : 0.0;
+    double worst = 0.0;
+    for (QuestObjectivePlan const& objective : plan.objectives)
+        if (objective.remaining && objective.candidate)
+            worst = std::max(worst, DistanceSquared(*objective.candidate, player));
+    return worst;
+}
+
 QuestStarterRoute StarterRoute(Player const& bot, uint32_t quest, QuestSpawn const& starter)
 {
     return {quest, starter.guid, starter.mapId, bot.GetInstanceId(), bot.GetPhaseMask()};
@@ -266,6 +279,9 @@ QuestPlanData const* SelectCatalog(Player& bot, QuestAcquireHistory const& histo
     uint32_t const now = getMSTime();
     bool activeQuest = false;
     bool deferred = false;
+    bool outsideDistance = false;
+    double const maxDistance = double(GetScheduleSettings().questMaxDistance);
+    double const maxDistanceSquared = maxDistance * maxDistance;
     for (uint32_t questId : candidateIds)
     {
         if (history.Blocked(questId, now))
@@ -291,9 +307,8 @@ QuestPlanData const* SelectCatalog(Player& bot, QuestAcquireHistory const& histo
         }
         QuestPlayerSnapshot const player = ReadQuestPlayer(*data, bot);
         QuestPlan plan = BuildQuestPlan(*data, player);
-        if ((player.progress == QuestProgress::Active || player.progress == QuestProgress::Complete) &&
-            plan.stage != QuestPlanStage::Rejected && plan.stage != QuestPlanStage::Done)
-            activeQuest = true;
+        if (plan.stage == QuestPlanStage::Rejected || plan.stage == QuestPlanStage::Done)
+            continue;
         if (plan.stage == QuestPlanStage::Acquire)
         {
             std::unordered_set<uint32_t> excluded;
@@ -306,14 +321,24 @@ QuestPlanData const* SelectCatalog(Player& bot, QuestAcquireHistory const& histo
             }
             if (!plan.starter)
                 continue;
-            starters.emplace(questId, *plan.starter);
         }
+        if (plan.stage != QuestPlanStage::AwaitCompletion &&
+            PlanMaxDistanceSquared(plan, player) > maxDistanceSquared)
+        {
+            outsideDistance = true;
+            continue;
+        }
+        if (player.progress == QuestProgress::Active || player.progress == QuestProgress::Complete)
+            activeQuest = true;
+        if (plan.stage == QuestPlanStage::Acquire)
+            starters.emplace(questId, *plan.starter);
         candidates.push_back({questId, plan.stage, PlanDistanceSquared(plan, player)});
     }
     std::optional<uint32_t> const selected = SelectScheduledQuest(candidates, !activeQuest);
     if (!selected)
     {
-        reason = activeQuest ? "active-unplannable" : deferred ? "acquire-route-backoff" : "no-eligible-candidate";
+        reason = activeQuest ? "active-unplannable" : deferred ? "acquire-route-backoff" :
+            outsideDistance ? "outside-distance-limit" : "no-eligible-candidate";
         return nullptr;
     }
     if (auto starter = starters.find(*selected); starter != starters.end())

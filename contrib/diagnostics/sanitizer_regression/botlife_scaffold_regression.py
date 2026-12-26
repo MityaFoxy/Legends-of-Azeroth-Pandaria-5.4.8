@@ -122,6 +122,9 @@ assert "autoDiscover" in scheduled_quest
 assert "MaxPlanCacheEntries = 128" in scheduled_quest
 assert "MaxMapIndexEntries = 512" in scheduled_quest
 assert "QuickQuestAllowed" in scheduled_quest
+assert "PlanMaxDistanceSquared" in scheduled_quest
+assert "AiPlayerbot.BotLife.Scheduler.MaxQuestDistance = 2000" in config
+assert "questMaxDistance" in (root / "modules/mod_botlife/src/BotLifeConfig.cpp").read_text()
 assert "QuestIds" in config and "Empty or \"*\"" in config
 for forbidden in ("TeleportTo(", "CompleteQuest(", "RewardQuest(", "KilledMonsterCredit(", "SetHealth(", "SetPower("):
     assert forbidden not in scheduled_quest, f"Scheduled quest bypasses native mechanics: {forbidden}"
