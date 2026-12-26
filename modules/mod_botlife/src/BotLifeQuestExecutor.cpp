@@ -139,7 +139,7 @@ public:
             Fail("already-rewarded");
         if (_result == ActivityResult::Running)
         {
-            if (char const* reason = QuestExecutionRejection(bot, _data))
+            if (char const* reason = QuestExecutionRejection(bot, _data, player))
                 Fail(reason);
             else if (!_movement.IsValid(_context))
                 Fail("invalid-context");
@@ -160,11 +160,11 @@ public:
         Player& bot = *ai.GetBot();
         if (!IsEligibleBot(_guid) || !_movement.IsValid(_context))
             return Fail("invalid-context");
-        if (char const* reason = QuestExecutionRejection(bot, _data))
+        QuestPlayerSnapshot const player = ReadQuestPlayer(_data, bot);
+        if (char const* reason = QuestExecutionRejection(bot, _data, player))
             return Fail(reason);
         if (GetMSTimeDiffToNow(_startedAt) >= 30 * 60 * 1000 || GetMSTimeDiffToNow(_wallStartedAt) >= 45 * 60 * 1000)
             return Fail("quest-timeout");
-        QuestPlayerSnapshot const player = ReadQuestPlayer(_data, bot);
         if (!_routeObserved || (player.x - _routeX) * (player.x - _routeX) +
             (player.y - _routeY) * (player.y - _routeY) + (player.z - _routeZ) * (player.z - _routeZ) >= 9)
         {
@@ -186,7 +186,7 @@ public:
             }
         }
         _counters = player.counters;
-        QuestPlan const plan = BuildQuestPlan(_data, player);
+        QuestPlan const plan = BuildQuestPlan(_data, player, _data.HasExploreObjective());
         if (plan.stage == QuestPlanStage::Rejected)
             return Fail(ToString(plan.reason));
         if (plan.stage == QuestPlanStage::Done)

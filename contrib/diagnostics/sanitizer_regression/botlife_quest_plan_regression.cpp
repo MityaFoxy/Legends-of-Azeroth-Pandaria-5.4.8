@@ -24,6 +24,8 @@ int main()
     player.progress = QuestProgress::Active;
     plan = BuildQuestPlan(data, player);
     assert(plan.stage == QuestPlanStage::Hunt && plan.objectives[0].remaining == 1);
+    plan = BuildQuestPlan(data, player, false); // Per-tick executor path skips candidate scans.
+    assert(plan.stage == QuestPlanStage::Hunt && !plan.objectives[0].candidate);
     player.counters[10] = std::numeric_limits<uint32_t>::max();
     plan = BuildQuestPlan(data, player);
     assert(plan.stage == QuestPlanStage::AwaitCompletion && plan.objectives[0].remaining == 0);

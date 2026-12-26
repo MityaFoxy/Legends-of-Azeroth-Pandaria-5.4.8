@@ -71,11 +71,10 @@ bool SelectQuestReward(Player& bot, Quest const& quest, uint32_t& reward)
 }
 }
 
-char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
+char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data, QuestPlayerSnapshot const& player)
 {
     if (data.error != QuestPlanReason::None)
         return ToString(data.error);
-    QuestPlayerSnapshot const player = ReadQuestPlayer(data, bot);
     if (!player.validContext)
         return "invalid-context";
     if (player.eligibility != QuestPlanReason::None)
@@ -90,6 +89,11 @@ char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
     if (player.progress == QuestProgress::Failed)
         return "failed-quest";
     return nullptr;
+}
+
+char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
+{
+    return QuestExecutionRejection(bot, data, ReadQuestPlayer(data, bot));
 }
 
 WorldObject* FindReachableQuestEnder(Player& bot, uint32_t questId, QuestSpawn const& ender, char const*& reason)

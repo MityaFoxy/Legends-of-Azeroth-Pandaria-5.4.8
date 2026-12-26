@@ -123,6 +123,9 @@ assert "MaxPlanCacheEntries = 128" in scheduled_quest
 assert "MaxMapIndexEntries = 512" in scheduled_quest
 assert "QuickQuestAllowed" in scheduled_quest
 assert "PlanMaxDistanceSquared" in scheduled_quest
+assert "build outside the global cache lock" in scheduled_quest
+assert "resolveCandidates" in (root / "modules/mod_botlife/src/BotLifeQuestPlan.cpp").read_text()
+assert "QuestExecutionRejection(bot, _data, player)" in (root / "modules/mod_botlife/src/BotLifeQuestExecutor.cpp").read_text()
 assert "AiPlayerbot.BotLife.Scheduler.MaxQuestDistance = 2000" in config
 assert "AiPlayerbot.BotLife.Scheduler.DiscoveryRadius = 500" in config
 assert "questMaxDistance" in (root / "modules/mod_botlife/src/BotLifeConfig.cpp").read_text()

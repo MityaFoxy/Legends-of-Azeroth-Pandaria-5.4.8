@@ -84,6 +84,18 @@ void TouchPlanCache(uint32_t questId)
 
 std::shared_ptr<QuestPlanData const> LoadCachedPlan(uint32_t questId)
 {
+    {
+        std::lock_guard<std::mutex> lock(lazyCacheMutex);
+        auto const cached = planCache.find(questId);
+        if (cached != planCache.end())
+        {
+            TouchPlanCache(questId);
+            return cached->second;
+        }
+    }
+    // World data is immutable; build outside the global cache lock so one slow
+    // DB query cannot stall quest selection for every other bot.
+    auto built = std::make_shared<QuestPlanData>(LoadQuestPlanData(questId, true));
     std::lock_guard<std::mutex> lock(lazyCacheMutex);
     auto const cached = planCache.find(questId);
     if (cached != planCache.end())
@@ -91,7 +103,6 @@ std::shared_ptr<QuestPlanData const> LoadCachedPlan(uint32_t questId)
         TouchPlanCache(questId);
         return cached->second;
     }
-    auto data = std::make_shared<QuestPlanData>(LoadQuestPlanData(questId, true));
     if (planCacheOrder.size() >= MaxPlanCacheEntries)
     {
         uint32_t const evicted = planCacheOrder.back();
@@ -99,8 +110,8 @@ std::shared_ptr<QuestPlanData const> LoadCachedPlan(uint32_t questId)
         planCache.erase(evicted);
     }
     planCacheOrder.push_front(questId);
-    planCache.emplace(questId, data);
-    return data;
+    planCache.emplace(questId, built);
+    return built;
 }
 
 bool QuickQuestAllowed(Player& bot, Quest const& quest)
@@ -146,17 +157,19 @@ void AppendDiscoveredQuests(Player& bot, std::vector<uint32_t>& candidates)
     {
         Creature* creature = entry.second;
         if (!creature || !creature->IsInWorld() || creature->GetMap() != map || !creature->IsAlive() ||
-            creature->IsInCombat() || !(creature->GetPhaseMask() & bot.GetPhaseMask()))
-            continue;
-        auto const offered = sObjectMgr->GetCreatureQuestRelations(creature->GetEntry());
-        if (offered.begin() == offered.end())
+            creature->IsInCombat() || creature->IsHostileTo(&bot) ||
+            !(creature->GetPhaseMask() & bot.GetPhaseMask()))
             continue;
         double const dx = double(creature->GetPositionX()) - bot.GetPositionX();
         double const dy = double(creature->GetPositionY()) - bot.GetPositionY();
         double const dz = double(creature->GetPositionZ()) - bot.GetPositionZ();
         double const distance = dx * dx + dy * dy + dz * dz;
-        if (std::isfinite(distance) && distance <= radiusSquared)
-            nearbyEntries.emplace_back(distance, creature->GetEntry());
+        if (!std::isfinite(distance) || distance > radiusSquared)
+            continue;
+        auto const offered = sObjectMgr->GetCreatureQuestRelations(creature->GetEntry());
+        if (offered.begin() == offered.end())
+            continue;
+        nearbyEntries.emplace_back(distance, creature->GetEntry());
     }
     std::sort(nearbyEntries.begin(), nearbyEntries.end(), [](auto const& left, auto const& right)
     {

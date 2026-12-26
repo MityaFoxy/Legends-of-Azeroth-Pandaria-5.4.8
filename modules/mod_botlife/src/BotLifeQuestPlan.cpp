@@ -28,7 +28,8 @@ std::optional<QuestSpawn> FindNearestQuestSpawn(std::vector<QuestSpawn> const& c
     return best;
 }
 
-QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& player)
+QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& player,
+    bool resolveCandidates)
 {
     QuestPlan plan;
     plan.questId = data.questId;
@@ -67,15 +68,16 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         uint32_t const left = player.progress == QuestProgress::Complete ? 0 :
             objective.amount - std::min(objective.amount, done);
         plan.objectives.push_back({objective.id, objective.entry, objective.amount, left,
-            left ? FindNearestQuestSpawn(objective.candidates, player) : std::nullopt});
+            left && resolveCandidates ? FindNearestQuestSpawn(objective.candidates, player) : std::nullopt});
         remaining |= left != 0;
         remainingObject |= left != 0 && objective.kind == QuestObjectiveKind::GameObject;
         remainingExplore |= left != 0 && objective.kind == QuestObjectiveKind::Explore;
         remainingTalk |= left != 0 && objective.kind == QuestObjectiveKind::Talk;
     }
-    for (QuestObjectivePlan const& objective : plan.objectives)
-        if (objective.remaining && !objective.candidate)
-            return reject(QuestPlanReason::MissingObjective);
+    if (resolveCandidates)
+        for (QuestObjectivePlan const& objective : plan.objectives)
+            if (objective.remaining && !objective.candidate)
+                return reject(QuestPlanReason::MissingObjective);
 
     if (acquire)
         plan.stage = QuestPlanStage::Acquire;

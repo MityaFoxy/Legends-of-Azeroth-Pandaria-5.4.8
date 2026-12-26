@@ -83,7 +83,10 @@ struct QuestPlan
     std::vector<QuestObjectivePlan> objectives;
 };
 
-QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& player);
+// resolveCandidates=false is for the per-tick executor hot path: it only needs
+// the stage/remaining counters; target selection resolves candidates on demand.
+QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& player,
+    bool resolveCandidates = true);
 std::optional<QuestSpawn> FindNearestQuestSpawn(std::vector<QuestSpawn> const& candidates, QuestPlayerSnapshot const& player,
     std::unordered_set<uint32_t> const* excluded = nullptr);
 char const* ToString(QuestPlanStage stage);
