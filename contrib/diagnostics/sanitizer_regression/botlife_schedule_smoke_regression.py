@@ -344,10 +344,14 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual((row["dungeon_queues"], row["dungeon_proposal_accepts"]), (1, 1))
         self.assertEqual(row["refusals"]["DUNGEON:dungeon-proposal-declined"], 1)
 
-    def test_queue_request_requires_matching_active_activity(self):
+    def test_queue_request_before_activity_start_is_accepted(self):
         self.start(0, "LEISURE")
-        with self.assertRaisesRegex(RuntimeError, "Queue request"):
-            self.emit(1, "battleground guid=1138 event=queue type=32 budget_ms=120000")
+        self.life(10, "transition=LEISURE->BATTLEGROUND reason=break-choice result=completed duration_ms=10000")
+        self.emit(10, "battleground guid=1138 event=queue type=32 budget_ms=120000")
+        self.start(10, "BATTLEGROUND")
+        row = self.row(20)
+        self.assertEqual(row["battleground_queues"], 1)
+        self.assertEqual(row["seconds"]["BATTLEGROUND"], 10)
 
     def test_candidate_roster_and_desync_support_ten_bots(self):
         header = "distance\tguid\tname\tclass\tlevel\tmap\tquest\tquestLevel\ttitle\thp\tspec\n"

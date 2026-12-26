@@ -249,14 +249,12 @@ class ScheduleObserver:
         elif "BotLife battleground " in line or "BotLife dungeon " in line:
             label = "BATTLEGROUND" if "BotLife battleground " in line else "DUNGEON"
             if measured and fields.get("event") == "queue":
+                # Executor Start logs its queue request just before the
+                # ActivityContext start line for the same transition.
                 if label == "BATTLEGROUND":
                     row["battleground_queues"] += 1
-                    if fields.get("result") is None and state["activity"] != "BATTLEGROUND":
-                        raise RuntimeError("Queue request outside active queue activity")
                 else:
                     row["dungeon_queues"] += 1
-                    if fields.get("result") is None and state["activity"] != "DUNGEON":
-                        raise RuntimeError("Queue request outside active queue activity")
             elif measured and fields.get("event") == "accept" and label == "BATTLEGROUND":
                 row["battleground_accepts"] += 1
             elif measured and fields.get("event") == "proposal-accept" and label == "DUNGEON":
