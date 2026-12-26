@@ -24,6 +24,10 @@ char const* ToString(ActivityType activity)
             return "LEISURE";
         case ActivityType::Walk:
             return "WALK";
+        case ActivityType::Battleground:
+            return "BATTLEGROUND";
+        case ActivityType::Dungeon:
+            return "DUNGEON";
     }
 
     return "UNKNOWN";

@@ -12,7 +12,9 @@ enum class ActivityType : uint8_t
     Town,
     Rest,
     Leisure,
-    Walk
+    Walk,
+    Battleground,
+    Dungeon
 };
 
 enum class ActivityResult : uint8_t

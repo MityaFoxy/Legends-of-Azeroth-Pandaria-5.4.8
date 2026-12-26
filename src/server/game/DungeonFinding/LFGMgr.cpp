@@ -2320,6 +2320,14 @@ void LFGMgr::RemoveQueue(ObjectGuid guid, uint32 queueId)
     }
 }
 
+uint32 LFGMgr::GetProposalId(ObjectGuid guid) const
+{
+    for (auto const& [id, proposal] : ProposalsStore)
+        if (proposal.players.find(guid) != proposal.players.end())
+            return id;
+    return 0;
+}
+
 uint32 LFGMgr::GetActiveQueueId(ObjectGuid guid) const
 {
     if (guid.IsGroup())

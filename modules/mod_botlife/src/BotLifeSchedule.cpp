@@ -14,6 +14,11 @@ uint32_t SaturatingAdd(uint32_t left, uint32_t right)
     uint32_t const available = std::numeric_limits<uint32_t>::max() - left;
     return left + std::min(right, available);
 }
+
+uint32_t SaturatingSub(uint32_t value, uint32_t elapsed)
+{
+    return value - std::min(value, elapsed);
+}
 }
 
 LifeSchedule::LifeSchedule(uint32_t botGuid, ScheduleSettings settings)
@@ -29,6 +34,10 @@ LifeSchedule::LifeSchedule(uint32_t botGuid, ScheduleSettings settings)
     _settings.outingCooldownMs = std::clamp(_settings.outingCooldownMs, 60000u, 3600000u);
     _settings.leisureDurationMs = std::clamp(_settings.leisureDurationMs, 30000u, 3600000u);
     _settings.walkDurationMs = std::clamp(_settings.walkDurationMs, 30000u, 300000u);
+    _settings.battlegroundDurationMs = std::clamp(_settings.battlegroundDurationMs, 30000u, 3600000u);
+    _settings.battlegroundCooldownMs = std::clamp(_settings.battlegroundCooldownMs, 60000u, 3600000u);
+    _settings.dungeonDurationMs = std::clamp(_settings.dungeonDurationMs, 30000u, 3600000u);
+    _settings.dungeonCooldownMs = std::clamp(_settings.dungeonCooldownMs, 60000u, 3600000u);
     _lastBreakWalk = (_botGuid % 2) != 0;
 }
 
@@ -44,12 +53,16 @@ ActivityPlan LifeSchedule::InitialPlan()
 ActivityPlan LifeSchedule::Complete(ActivityType activity, ActivityResult result, uint32_t elapsedMs,
     ScheduleNeeds needs)
 {
+    Remember(activity);
     if (activity != ActivityType::Quest)
     {
-        _cooldownMs -= std::min(_cooldownMs, elapsedMs);
-        _serviceBackoffMs -= std::min(_serviceBackoffMs, elapsedMs);
-        _walkBackoffMs -= std::min(_walkBackoffMs, elapsedMs);
+        _cooldownMs = SaturatingSub(_cooldownMs, elapsedMs);
+        _serviceBackoffMs = SaturatingSub(_serviceBackoffMs, elapsedMs);
+        _walkBackoffMs = SaturatingSub(_walkBackoffMs, elapsedMs);
+        _battlegroundBackoffMs = SaturatingSub(_battlegroundBackoffMs, elapsedMs);
+        _dungeonBackoffMs = SaturatingSub(_dungeonBackoffMs, elapsedMs);
     }
+
     if (activity == ActivityType::Quest)
     {
         _outingElapsedMs = SaturatingAdd(_outingElapsedMs, elapsedMs);
@@ -71,6 +84,7 @@ ActivityPlan LifeSchedule::Complete(ActivityType activity, ActivityResult result
         return Plan(ActivityType::Quest, "continue-outing");
     }
 
+    bool const extended = _settings.battlegroundEnabled || _settings.dungeonEnabled;
     switch (activity)
     {
         case ActivityType::Free:
@@ -78,14 +92,21 @@ ActivityPlan LifeSchedule::Complete(ActivityType activity, ActivityResult result
         case ActivityType::Town:
             if (result == ActivityResult::Failed)
                 _serviceBackoffMs = _settings.outingCooldownMs;
-            return needs.recovery ? Plan(ActivityType::Rest, "recovery-needed") :
-                Break(needs, "service-break");
+            if (needs.recovery)
+                return Plan(ActivityType::Rest, "recovery-needed");
+            if (extended)
+                return Choose(needs, true);
+            return Break(needs, "service-break");
         case ActivityType::Rest:
+            if (extended)
+                return Choose(needs, true);
             return Break(needs, "recovery-break");
         case ActivityType::Walk:
             _walkBackoffMs = _settings.outingCooldownMs;
             if (needs.recovery)
                 return Plan(ActivityType::Rest, "recovery-needed");
+            if (extended)
+                return Choose(needs, true);
             _lastBreakWalk = true;
             return Plan(ActivityType::Leisure,
                 result == ActivityResult::Failed ? "walk-failed" : "walk-completed");
@@ -93,6 +114,18 @@ ActivityPlan LifeSchedule::Complete(ActivityType activity, ActivityResult result
             if (result == ActivityResult::Failed)
                 return Plan(ActivityType::Free, "leisure-unavailable");
             return Choose(needs, true);
+        case ActivityType::Battleground:
+        case ActivityType::Dungeon:
+        {
+            uint32_t const cooldown = activity == ActivityType::Battleground
+                ? _settings.battlegroundCooldownMs : _settings.dungeonCooldownMs;
+            uint32_t& backoff = activity == ActivityType::Battleground
+                ? _battlegroundBackoffMs : _dungeonBackoffMs;
+            backoff = std::max(backoff, cooldown);
+            if (needs.recovery)
+                return Plan(ActivityType::Rest, "recovery-needed");
+            return Choose(needs, true);
+        }
         case ActivityType::Quest:
             break;
     }
@@ -106,9 +139,71 @@ ActivityPlan LifeSchedule::Choose(ScheduleNeeds needs, bool allowQuest)
         return Plan(ActivityType::Rest, "recovery-needed");
     if (needs.service && !_serviceBackoffMs)
         return Plan(ActivityType::Town, "service-needed");
+    if (_settings.battlegroundEnabled || _settings.dungeonEnabled)
+        return ChooseWeighted(needs, allowQuest);
     if (!allowQuest || _cooldownMs || !needs.canQuest)
         return Break(needs, _cooldownMs ? "outing-cooldown" : "quest-unavailable");
     return Plan(ActivityType::Quest, "outing-start");
+}
+
+ActivityPlan LifeSchedule::ChooseWeighted(ScheduleNeeds needs, bool allowQuest)
+{
+    struct Candidate
+    {
+        ActivityType activity;
+        uint32_t weight;
+    };
+    Candidate candidates[5]{};
+    uint8_t count = 0;
+
+    auto add = [&](ActivityType activity)
+    {
+        uint32_t weight = 20u + PreferenceFor(activity);
+        if (activity == ActivityType::Quest)
+            weight += 40u;
+        else if (activity == ActivityType::Leisure)
+            weight += 5u;
+
+        uint8_t const recent = RecentCount(activity);
+        uint32_t const penalty = std::min<uint32_t>(weight - 1u, uint32_t(recent) * 30u);
+        weight -= penalty;
+        if (!recent)
+            weight += 15u; // Anti-starvation: recently absent activities get a modest lift.
+        candidates[count++] = { activity, weight };
+    };
+
+    if (allowQuest && needs.canQuest && !needs.service && !_cooldownMs)
+        add(ActivityType::Quest);
+    add(ActivityType::Leisure);
+    if (_settings.walkEnabled && needs.canQuest && !needs.service && !_walkBackoffMs)
+        add(ActivityType::Walk);
+    if (_settings.battlegroundEnabled && needs.canQuest && !needs.service && !_battlegroundBackoffMs)
+        add(ActivityType::Battleground);
+    if (_settings.dungeonEnabled && needs.canQuest && !needs.service && !_dungeonBackoffMs)
+        add(ActivityType::Dungeon);
+
+    uint32_t total = 0;
+    for (uint8_t i = 0; i < count; ++i)
+        total += candidates[i].weight;
+    if (!total)
+        return Plan(ActivityType::Leisure, "break-choice");
+
+    uint32_t const seed = uint32_t(_decision) * 0x9e3779b9u ^
+        uint32_t(_cycle) * 0x85ebca6bu ^
+        (needs.canQuest ? 0x11u : 0u) ^ (needs.service ? 0x22u : 0u) ^
+        (needs.recovery ? 0x44u : 0u);
+    uint32_t roll = Mix(seed) % total;
+    ActivityType chosen = ActivityType::Leisure;
+    for (uint8_t i = 0; i < count; ++i)
+    {
+        if (roll < candidates[i].weight)
+        {
+            chosen = candidates[i].activity;
+            break;
+        }
+        roll -= candidates[i].weight;
+    }
+    return Plan(chosen, chosen == ActivityType::Quest ? "outing-start" : "break-choice");
 }
 
 ActivityPlan LifeSchedule::Break(ScheduleNeeds needs, char const* reason)
@@ -149,6 +244,12 @@ uint32_t LifeSchedule::DurationFor(ActivityType activity) const
         case ActivityType::Walk:
             base = _settings.walkDurationMs;
             break;
+        case ActivityType::Battleground:
+            base = _settings.battlegroundDurationMs;
+            break;
+        case ActivityType::Dungeon:
+            base = _settings.dungeonDurationMs;
+            break;
     }
 
     uint32_t const jitter = std::min(_settings.durationJitterMs, base - MinimumActivityDuration);
@@ -171,6 +272,50 @@ uint32_t LifeSchedule::Mix(uint32_t value) const
     value *= 0x846ca68bu;
     value ^= value >> 16;
     return value;
+}
+
+uint32_t LifeSchedule::PreferenceFor(ActivityType activity) const
+{
+    uint32_t const salt = uint32_t(activity) * 0x9e3779b9u ^ 0x5bd1e995u;
+    return Mix(_botGuid ^ salt) % 101u;
+}
+
+uint32_t LifeSchedule::ActivityCooldownRemainingMs(ActivityType activity) const
+{
+    switch (activity)
+    {
+        case ActivityType::Quest: return _cooldownMs;
+        case ActivityType::Town: return _serviceBackoffMs;
+        case ActivityType::Walk: return _walkBackoffMs;
+        case ActivityType::Battleground: return _battlegroundBackoffMs;
+        case ActivityType::Dungeon: return _dungeonBackoffMs;
+        default: return 0;
+    }
+}
+
+void LifeSchedule::Remember(ActivityType activity)
+{
+    if (_historyCount < HistoryCapacity)
+        ++_historyCount;
+    _history[_historyNext] = activity;
+    _historyNext = uint8_t((_historyNext + 1u) % HistoryCapacity);
+}
+
+uint8_t LifeSchedule::RecentCount(ActivityType activity) const
+{
+    uint8_t count = 0;
+    for (uint8_t i = 0; i < _historyCount; ++i)
+        if (_history[i] == activity)
+            ++count;
+    return count;
+}
+
+ActivityType LifeSchedule::RecentActivity(uint8_t offset) const
+{
+    if (offset >= _historyCount)
+        return ActivityType::Free;
+    uint8_t const index = uint8_t((_historyNext + HistoryCapacity - 1u - offset) % HistoryCapacity);
+    return _history[index];
 }
 
 void LifeSchedule::ResetOuting()

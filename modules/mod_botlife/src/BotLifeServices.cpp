@@ -30,16 +30,29 @@ namespace
 class ServiceExecutor final : public ActivityExecutor
 {
 public:
-    ServiceExecutor(ActivityType type, uint32_t duration) : _type(type), _duration(duration) { }
+    ServiceExecutor(ActivityType type, uint32_t duration, bool leisureEmote)
+        : _type(type), _duration(duration), _leisureEmote(leisureEmote) { }
     ActivityType GetType() const override { return _type; }
 
     void Start(PlayerbotAI& ai) override
     {
         _elapsed = _settledMs = 0;
         _result = ActivityResult::Running;
+        _emotePlayed = false;
         _safety = std::make_unique<QuestSafety>(*ai.GetBot());
         if (_type == ActivityType::Town)
             _service = std::make_unique<QuestPreparation>(ai, *_safety);
+        else if (_type == ActivityType::Leisure && _leisureEmote && !_emotePlayed && ai.GetBot())
+        {
+            // One bounded native roleplay emote per leisure window; no target,
+            // movement, combat, quest state or interaction is changed.
+            uint32_t const emotes[] = { 3u, 4u, 11u, 21u }; // wave, cheer, laugh, applaud
+            uint32_t const guid = ai.GetBot()->GetGUID().GetCounter();
+            uint32_t const emote = emotes[((guid * 0x9e3779b1u) >> 24) % 4u];
+            ai.GetBot()->HandleEmoteCommand(emote);
+            _emotePlayed = true;
+            TC_LOG_INFO("playerbots.botlife", "BotLife leisure guid={} event=emote id={}", guid, emote);
+        }
     }
 
     ActivityResult Update(PlayerbotAI& ai, uint32_t elapsed) override
@@ -123,13 +136,15 @@ private:
     uint32_t _duration, _elapsed = 0, _settledMs = 0;
     ActivityResult _result = ActivityResult::Failed;
     bool _ownsSit = false;
+    bool _leisureEmote = false, _emotePlayed = false;
     std::unique_ptr<QuestSafety> _safety;
     std::unique_ptr<QuestPreparation> _service;
 };
 }
 
-std::unique_ptr<ActivityExecutor> CreateServiceExecutor(ActivityType activity, uint32_t duration)
+std::unique_ptr<ActivityExecutor> CreateServiceExecutor(ActivityType activity, uint32_t duration,
+    bool leisureEmote)
 {
-    return std::make_unique<ServiceExecutor>(activity, duration);
+    return std::make_unique<ServiceExecutor>(activity, duration, leisureEmote);
 }
 }

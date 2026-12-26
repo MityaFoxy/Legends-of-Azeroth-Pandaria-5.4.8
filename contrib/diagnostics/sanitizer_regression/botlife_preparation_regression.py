@@ -129,7 +129,7 @@ public:
     uint32 level=56,cls=7,spec=263,power=POWER_MANA,phase=1,guid=584,mapId=1;
     float health=100,mana=100,x=0,y=0,z=0;
     bool sickness=false,sitting=false,combat=false,casting=false,mounted=false,interact=true;
-    uint64 money=100; uint32 repairs=0;
+    uint64 money=100; uint32 repairs=0, emotes=0;
     Map map; Motion motion; Spline spline; Spline* movespline=&spline;
     std::map<uint8,Item> items;
     PlayerSpell known; std::map<uint32,PlayerSpell*> spells{{1,&known}};
@@ -164,6 +164,7 @@ public:
     }
     uint64 GetMoney() const { return money; }
     float GetReputationPriceDiscount(Creature*) const { return 0.8f; }
+    void HandleEmoteCommand(uint32) { ++emotes; }
     uint32 DurabilityRepairAll(bool cost,float discount,bool guild) {
         assert(cost && discount==0.8f && !guild); ++repairs;
         if(money>=25) { money-=25; for(auto& [slot,item]:items) item.durability=item.maximum; }
@@ -294,10 +295,16 @@ int main() {
       s.bot.map.creatures[2]=&patrol; clockMs+=500;
       assert(walk->Update(s.ai,1)==ActivityResult::Failed && !walk->ControlsMovement()); }
     { Scene s; auto leisure=CreateServiceExecutor(ActivityType::Leisure,60000); leisure->Start(s.ai);
+      assert(s.bot.emotes==0);
       assert(leisure->Update(s.ai,1000)==ActivityResult::Running && s.bot.sitting);
       assert(leisure->HoldsNonCombat() && s.bot.health==100 && s.bot.mana==100);
       leisure->Pause(s.ai); assert(!s.bot.sitting); assert(leisure->Resume(s.ai));
       assert(leisure->Update(s.ai,59000)==ActivityResult::Completed && !s.bot.sitting); }
+    { Scene s; auto leisure=CreateServiceExecutor(ActivityType::Leisure,60000,true); leisure->Start(s.ai);
+      assert(s.bot.emotes==1);
+      assert(leisure->Update(s.ai,1000)==ActivityResult::Running && s.bot.sitting);
+      leisure->Pause(s.ai); assert(leisure->Resume(s.ai));
+      assert(leisure->Update(s.ai,59000)==ActivityResult::Completed && s.bot.emotes==1); }
     { Scene s; s.bot.sitting=true; auto leisure=CreateServiceExecutor(ActivityType::Leisure,60000);
       leisure->Start(s.ai); leisure->Update(s.ai,1000); leisure->Interrupt(s.ai,InterruptReason::Reset);
       assert(s.bot.sitting); }

@@ -331,6 +331,8 @@ class LFGMgr
         void RemoveQueue(ObjectGuid guid, uint32 queueId);
         // Queue id for dungeon that currently is in progress
         uint32 GetActiveQueueId(ObjectGuid guid) const;
+        /// Pending LFG proposal id for the player/leader, or 0 when none is active.
+        uint32 GetProposalId(ObjectGuid guid) const;
         // State for active queue
         LfgState GetActiveState(ObjectGuid gguid) const;
         /// Get selected dungeons

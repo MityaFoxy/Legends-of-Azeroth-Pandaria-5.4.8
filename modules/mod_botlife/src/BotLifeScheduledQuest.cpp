@@ -4,6 +4,7 @@
 #include "BotLifeQuestData.h"
 #include "BotLifeQuestExecutor.h"
 #include "BotLifeQuestSelection.h"
+#include "BotLifeQueue.h"
 #include "BotLifeServices.h"
 #include "BotLifeWalk.h"
 
@@ -607,9 +608,12 @@ ActivityContext::ExecutorFactory CreateScheduledExecutorFactory()
         if (activity == ActivityType::Quest && IsScheduledQuestEnabled())
             return std::make_unique<ScheduledQuestExecutor>(duration, history);
         if (IsSchedulerEnabled() && (activity == ActivityType::Town || activity == ActivityType::Leisure))
-            return CreateServiceExecutor(activity, duration);
+            return CreateServiceExecutor(activity, duration,
+                activity == ActivityType::Leisure && GetScheduleSettings().leisureEmote);
         if (IsSchedulerEnabled() && activity == ActivityType::Walk)
             return CreateWalkExecutor(duration);
+        if (IsSchedulerEnabled() && IsGroupQueueActivity(activity))
+            return CreateGroupQueueExecutor(activity, duration);
         return CreateExecutor(activity, duration);
     };
 }

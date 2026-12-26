@@ -89,4 +89,98 @@ int main()
     assert(recovery.activity == ActivityType::Rest);
     recovery = recovered.Complete(ActivityType::Rest, ActivityResult::Completed, 1000, {false, true, false});
     assert(recovery.activity == ActivityType::Leisure); // No walk with unrepaired gear.
+
+    {
+        ScheduleSettings advanced;
+        advanced.initialSpreadMs = 0;
+        advanced.durationJitterMs = 0;
+        advanced.questLimit = 1;
+        advanced.outingLimitMs = 60000;
+        advanced.questDurationMs = 60000;
+        advanced.outingCooldownMs = 60000;
+        advanced.leisureDurationMs = 30000;
+        advanced.townDurationMs = 1000;
+        advanced.restDurationMs = 1000;
+        advanced.battlegroundEnabled = true;
+        advanced.battlegroundDurationMs = 60000;
+        advanced.battlegroundCooldownMs = 60000;
+        advanced.dungeonEnabled = true;
+        advanced.dungeonDurationMs = 60000;
+        advanced.dungeonCooldownMs = 60000;
+
+        LifeSchedule first(42, advanced), same(42, advanced);
+        for (ActivityType activity : {ActivityType::Quest, ActivityType::Leisure,
+            ActivityType::Walk, ActivityType::Battleground, ActivityType::Dungeon})
+        {
+            assert(first.PreferenceFor(activity) <= 100);
+            assert(first.PreferenceFor(activity) == same.PreferenceFor(activity));
+        }
+        std::set<uint32_t> preferences;
+        for (uint32_t guid = 1; guid <= 64; ++guid)
+            preferences.insert(LifeSchedule(guid, advanced).PreferenceFor(ActivityType::Battleground));
+        assert(preferences.size() > 8);
+        auto initial = first.InitialPlan();
+        assert(initial.activity == ActivityType::Free && initial.durationMs == 1000);
+        for (int i = 0; i < 12; ++i)
+        {
+            auto plan = first.Complete(i % 2 ? ActivityType::Free : ActivityType::Leisure,
+                ActivityResult::Completed, 1000);
+            assert(plan.activity != ActivityType::Free || plan.reason);
+        }
+        assert(first.HistoryLength() == 8);
+        assert(first.RecentActivity(0) == ActivityType::Free);
+        assert(first.RecentActivity(1) == ActivityType::Leisure);
+        assert(first.RecentActivity(8) == ActivityType::Free);
+
+        LifeSchedule simulation(42, advanced);
+        auto plan = simulation.InitialPlan();
+        std::set<ActivityType> chosen;
+        for (int i = 0; i < 400; ++i)
+        {
+            ActivityType const current = plan.activity;
+            if (current != ActivityType::Free)
+                chosen.insert(current);
+            uint32_t elapsed = plan.durationMs;
+            if (current == ActivityType::Quest)
+                elapsed = std::min<uint32_t>(elapsed, 60000);
+            plan = simulation.Complete(current, ActivityResult::Completed, elapsed);
+            assert(plan.durationMs >= 1000);
+        }
+        assert(chosen.count(ActivityType::Quest));
+        assert(chosen.count(ActivityType::Leisure));
+        assert(chosen.count(ActivityType::Battleground));
+        assert(chosen.count(ActivityType::Dungeon));
+
+        LifeSchedule failedQueue(7, advanced);
+        failedQueue.InitialPlan();
+        auto afterFailure = failedQueue.Complete(ActivityType::Battleground, ActivityResult::Failed, 1000);
+        assert(failedQueue.ActivityCooldownRemainingMs(ActivityType::Battleground) == 60000);
+        assert(afterFailure.activity != ActivityType::Battleground);
+        assert(failedQueue.ActivityCooldownRemainingMs(ActivityType::Battleground) == 60000);
+        for (uint32_t remaining = failedQueue.ActivityCooldownRemainingMs(ActivityType::Battleground);
+            remaining > 0;)
+        {
+            auto cooldownPlan = failedQueue.Complete(ActivityType::Leisure, ActivityResult::Completed, 10000);
+            assert(cooldownPlan.activity != ActivityType::Free);
+            uint32_t const next = failedQueue.ActivityCooldownRemainingMs(ActivityType::Battleground);
+            assert(next < remaining);
+            remaining = next;
+        }
+        assert(failedQueue.ActivityCooldownRemainingMs(ActivityType::Battleground) == 0);
+
+        LifeSchedule service(42, advanced);
+        service.InitialPlan();
+        auto servicePlan = service.Complete(ActivityType::Free, ActivityResult::Completed, 1000,
+            {false, true, false});
+        assert(servicePlan.activity == ActivityType::Town);
+        servicePlan = service.Complete(ActivityType::Town, ActivityResult::Failed, 1000,
+            {false, true, false});
+        assert(servicePlan.activity == ActivityType::Leisure);
+        servicePlan = service.Complete(ActivityType::Leisure, ActivityResult::Completed,
+            servicePlan.durationMs, {false, true, false});
+        assert(servicePlan.activity == ActivityType::Leisure);
+        servicePlan = service.Complete(ActivityType::Leisure, ActivityResult::Completed,
+            servicePlan.durationMs, {false, true, false});
+        assert(servicePlan.activity == ActivityType::Town); // Service retry after backoff.
+    }
 }

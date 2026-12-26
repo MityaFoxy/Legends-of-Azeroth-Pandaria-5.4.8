@@ -35,6 +35,7 @@ public:
     bool removing = false;
     bool alive = true;
     bool combat = false;
+    bool inBattleground = false, inArena = false, usingLfg = false;
     uint32 map = 0, instance = 0, phase = 1;
 
     TestGuid GetGUID() const { return guid; }
@@ -56,6 +57,9 @@ public:
     bool IsDuringRemoveFromWorld() const { return removing; }
     bool IsAlive() const { return alive; }
     bool IsInCombat() const { return combat; }
+    bool InBattleground() const { return inBattleground; }
+    bool InArena() const { return inArena; }
+    bool IsUsingLfg() const { return usingLfg; }
     uint32 GetMapId() const { assert(inWorld && !removing); return map; }
     uint32 GetInstanceId() const { assert(inWorld && !removing); return instance; }
     uint32 GetPhaseMask() const { assert(inWorld && !removing); return phase; }

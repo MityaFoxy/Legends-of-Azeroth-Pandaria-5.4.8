@@ -70,6 +70,20 @@ void LoadConfig()
     config.schedule.walkEnabled = sConfigMgr->GetBoolDefault("AiPlayerbot.BotLife.Scheduler.Walk.Enabled", false);
     config.schedule.walkDurationMs = std::clamp(
         sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.Walk.Duration", 120000), 30000, 300000);
+    config.schedule.leisureEmote = sConfigMgr->GetBoolDefault(
+        "AiPlayerbot.BotLife.Scheduler.Leisure.Emote", false);
+    config.schedule.battlegroundEnabled = sConfigMgr->GetBoolDefault(
+        "AiPlayerbot.BotLife.Scheduler.Battleground.Enabled", false);
+    config.schedule.battlegroundDurationMs = std::clamp(
+        sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.Battleground.Duration", 600000), 30000, 3600000);
+    config.schedule.battlegroundCooldownMs = std::clamp(
+        sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.Battleground.Cooldown", 600000), 60000, 3600000);
+    config.schedule.dungeonEnabled = sConfigMgr->GetBoolDefault(
+        "AiPlayerbot.BotLife.Scheduler.Dungeon.Enabled", false);
+    config.schedule.dungeonDurationMs = std::clamp(
+        sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.Dungeon.Duration", 600000), 30000, 3600000);
+    config.schedule.dungeonCooldownMs = std::clamp(
+        sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.Dungeon.Cooldown", 600000), 60000, 3600000);
 
     if (config.enabled && config.botGuids.empty())
         TC_LOG_WARN("server.loading", "BotLife is enabled but AiPlayerbot.BotLife.BotGuids is empty; no bots are eligible");

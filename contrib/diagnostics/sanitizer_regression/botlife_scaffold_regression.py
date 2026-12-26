@@ -21,8 +21,12 @@ config_implementation = (root / "modules/mod_botlife/src/BotLifeConfig.cpp").rea
 death_recovery = (root / "modules/mod_botlife/src/BotLifeDeathRecovery.cpp").read_text()
 activity = (root / "modules/mod_botlife/src/BotLifeActivity.cpp").read_text()
 schedule = (root / "modules/mod_botlife/src/BotLifeSchedule.cpp").read_text()
+schedule_header = (root / "modules/mod_botlife/src/BotLifeSchedule.h").read_text()
 scheduled_quest = (root / "modules/mod_botlife/src/BotLifeScheduledQuest.cpp").read_text()
 travel_test = (root / "modules/mod_botlife/src/BotLifeTravelTest.cpp").read_text()
+queue = (root / "modules/mod_botlife/src/BotLifeQueue.cpp").read_text()
+lfg_header = (root / "src/server/game/DungeonFinding/LFGMgr.h").read_text()
+lfg_source = (root / "src/server/game/DungeonFinding/LFGMgr.cpp").read_text()
 
 assert 'option(BOTLIFE          "Build optional BotLife layer for playerbots"                 0)' in options
 assert 'list(REMOVE_ITEM VALID_MODULES "mod_botlife")' in modules_cmake
@@ -59,7 +63,7 @@ assert "BotLife::CreateScheduledExecutorFactory()" in module
 assert "LoadScheduledQuestConfig" in module
 assert "InitializeScheduledQuestData" in module
 
-for activity in ("Free", "Quest", "Town", "Rest", "Leisure", "Walk"):
+for activity in ("Free", "Quest", "Town", "Rest", "Leisure", "Walk", "Battleground", "Dungeon"):
     assert activity in types, activity
 for result in ("Running", "Completed", "TemporarilyBlocked", "Failed"):
     assert result in types, result
@@ -111,6 +115,39 @@ for forbidden in ("Player", "PlayerbotAI", "TeleportTo(", "MovePoint(", "Complet
 assert "durationJitterMs" in schedule
 assert "questLimit" in schedule
 assert "outingLimitMs" in schedule
+assert "PreferenceFor" in schedule and "HistoryCapacity = 8" in schedule_header
+assert "ChooseWeighted" in schedule and "RecentCount" in schedule
+for key in ("AiPlayerbot.BotLife.Scheduler.Battleground.Enabled = 0",
+            "AiPlayerbot.BotLife.Scheduler.Battleground.Duration = 600000",
+            "AiPlayerbot.BotLife.Scheduler.Battleground.Cooldown = 600000",
+            "AiPlayerbot.BotLife.Scheduler.Dungeon.Enabled = 0",
+            "AiPlayerbot.BotLife.Scheduler.Dungeon.Duration = 600000",
+            "AiPlayerbot.BotLife.Scheduler.Dungeon.Cooldown = 600000",
+            "AiPlayerbot.BotLife.Scheduler.Leisure.Emote = 0"):
+    assert key in config, key
+config_impl_flat = " ".join(config_implementation.split())
+for key in ('AiPlayerbot.BotLife.Scheduler.Battleground.Enabled',
+            'AiPlayerbot.BotLife.Scheduler.Dungeon.Enabled',
+            'AiPlayerbot.BotLife.Scheduler.Leisure.Emote',
+            'AiPlayerbot.BotLife.Scheduler.Battleground.Duration',
+            'AiPlayerbot.BotLife.Scheduler.Battleground.Cooldown',
+            'AiPlayerbot.BotLife.Scheduler.Dungeon.Duration',
+            'AiPlayerbot.BotLife.Scheduler.Dungeon.Cooldown'):
+    assert f'"{key}"' in config_implementation, key
+assert "CreateGroupQueueExecutor" in scheduled_quest
+assert "IsGroupQueueActivity" in scheduled_quest
+assert "GetScheduleSettings().leisureEmote" in scheduled_quest
+assert "HandleBattlemasterJoinOpcode" in queue
+assert "HandleBattleFieldPortOpcode" in queue
+assert "JoinLfg" in queue and "UpdateProposal" in queue and "LeaveLfg" in queue
+assert "RemovePlayerFromQueue" in queue
+assert "GetProposalId" in queue and "GetProposalId(ObjectGuid guid) const" in lfg_header
+assert "GetProposalId(ObjectGuid guid) const" in lfg_source
+assert "AllowsTeleportTransition" in header and "AllowsTeleportTransition" in death_recovery
+assert "bot->InBattleground() || bot->InArena() || bot->GetInstanceId() != 0" in implementation
+for forbidden in ("TeleportTo(", "MovePoint(", "KilledMonsterCredit(", "CompleteQuest(",
+                  "RewardQuest(", "Attack(", "AttackStart(", "SetInCombatWith(", "CastSpell("):
+    assert forbidden not in queue, f"Queue executor bypasses native mechanics: {forbidden}"
 
 assert "SelectScheduledQuest" in scheduled_quest
 assert "MakeQuestExecutor" in scheduled_quest

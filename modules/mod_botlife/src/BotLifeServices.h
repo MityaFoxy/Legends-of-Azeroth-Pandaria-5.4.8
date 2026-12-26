@@ -7,6 +7,7 @@
 namespace BotLife
 {
 ScheduleNeeds ReadScheduleNeeds(PlayerbotAI& ai);
-std::unique_ptr<ActivityExecutor> CreateServiceExecutor(ActivityType activity, uint32_t duration);
+std::unique_ptr<ActivityExecutor> CreateServiceExecutor(ActivityType activity, uint32_t duration,
+    bool leisureEmote = false);
 }
 #endif

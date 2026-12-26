@@ -31,6 +31,8 @@ ActivityType NextActivity(ActivityType activity)
             return ActivityType::Free;
         case ActivityType::Leisure:
         case ActivityType::Walk:
+        case ActivityType::Battleground:
+        case ActivityType::Dungeon:
             return ActivityType::Free;
     }
 
@@ -77,6 +79,16 @@ bool ActivityContext::CheckLifecycle(PlayerbotAI& botAI)
     if (!bot->IsInWorld() || bot->IsDuringRemoveFromWorld())
     {
         Stop(botAI, InterruptReason::OutOfWorld);
+        return false;
+    }
+    // Instanced worlds and external LFG waits remain under native base AI.
+    bool const nativeQueue = _active &&
+        (_activity == ActivityType::Battleground || _activity == ActivityType::Dungeon);
+    if (bot->InBattleground() || bot->InArena() || bot->GetInstanceId() != 0 ||
+        (bot->IsUsingLfg() && !nativeQueue))
+    {
+        if (_active)
+            Stop(botAI, InterruptReason::WorldChanged);
         return false;
     }
     if (_active && (_mapId != bot->GetMapId() || _instanceId != bot->GetInstanceId() ||

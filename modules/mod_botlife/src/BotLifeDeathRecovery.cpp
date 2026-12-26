@@ -52,6 +52,11 @@ bool ActivityContext::CheckDeathRecovery(PlayerbotAI& ai)
         // engine has not set the combat flag yet.
         if (bot.IsAlive() && bot.IsBeingTeleportedBySpell())
             return false;
+        // A BotLife queue executor that already accepted a native BG/LFG
+        // handoff waits for the core to finish the world transfer. The
+        // instanced-world guard then stops the plan without starting new work.
+        if (_active && _executor && _executor->AllowsTeleportTransition())
+            return false;
         // Observe (never issue) the core's same-map graveyard transfer of a ghost.
         // Far transfers, living teleports and transfers without a corpse still cancel.
         if (!(_recoveringFromDeath && !bot.IsAlive() && bot.IsBeingTeleportedNear() &&

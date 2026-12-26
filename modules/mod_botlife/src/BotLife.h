@@ -52,6 +52,8 @@ public:
     virtual void Finish(PlayerbotAI& botAI, ActivityResult result) = 0;
     // Optional diagnostic reason for a bounded failure; never retained as a pointer.
     virtual char const* FailureReason() const { return nullptr; }
+    // True only while a native queue handoff owns the pending world transfer.
+    virtual bool AllowsTeleportTransition() const { return false; }
     // True only while the executor still owns its non-combat movement.
     virtual bool ControlsMovement() const { return false; }
     // A deliberate service wait may yield non-combat actions without owning a

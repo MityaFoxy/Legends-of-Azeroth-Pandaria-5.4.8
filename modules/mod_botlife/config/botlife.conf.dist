@@ -60,6 +60,31 @@ AiPlayerbot.BotLife.Scheduler.RestDuration = 60000
 AiPlayerbot.BotLife.Scheduler.DurationJitter = 15000
 AiPlayerbot.BotLife.Scheduler.OutingCooldown = 300000
 AiPlayerbot.BotLife.Scheduler.LeisureDuration = 120000
+# Optional native roleplay emote once when a Leisure window starts.
+# No target, movement or interaction is changed. Off by default.
+AiPlayerbot.BotLife.Scheduler.Leisure.Emote = 0
+
+# Optional group-queue outings selected by the planner during downtime or as
+# an alternative outing. Both are OFF by default and require Scheduler.Enabled=1.
+# Stable per-bot preferences (derived from GUID), an 8-entry bounded history
+# and per-activity backoffs choose between Leisure, Walk and enabled queues;
+# the legacy path is unchanged while both flags stay 0.
+# Battleground.Enabled queues solo for random battlegrounds through the native
+# CMSG_BATTLEMASTER_JOIN / CMSG_BATTLEFIELD_PORT handlers, accepts one native
+# invite, waits at most Duration (30 s..1 h) and leaves the queue on timeout or
+# cancellation. BotLife never teleports itself and stops autonomous activities
+# inside battleground/arena/instance maps, leaving base AI control there.
+AiPlayerbot.BotLife.Scheduler.Battleground.Enabled = 0
+AiPlayerbot.BotLife.Scheduler.Battleground.Duration = 600000
+AiPlayerbot.BotLife.Scheduler.Battleground.Cooldown = 600000
+# Dungeon.Enabled joins the native LFG queue for a bounded level-appropriate
+# random or near-level dungeon set with the current specialization role,
+# accepts a native proposal only while alive/out of combat, declines otherwise,
+# waits at most Duration (30 s..1 h) and leaves queued states on timeout or
+# cancellation. Native LFG owns group formation and teleportation. Off by default.
+AiPlayerbot.BotLife.Scheduler.Dungeon.Enabled = 0
+AiPlayerbot.BotLife.Scheduler.Dungeon.Duration = 600000
+AiPlayerbot.BotLife.Scheduler.Dungeon.Cooldown = 600000
 
 # Independent local walk during downtime, alternated with seated leisure.
 # Explicit opt-in. Selects one visible friendly spawn NPC 25..100 yd away in

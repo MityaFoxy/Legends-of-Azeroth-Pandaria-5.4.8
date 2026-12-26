@@ -20,6 +20,7 @@ struct Probe
     bool valid = true;
     bool ownsMovement = false;
     bool holdsNonCombat = false;
+    bool allowsTeleport = false;
     bool recoverable = false, expired = false;
     int deaths = 0;
     InterruptReason reason = InterruptReason::Reset;
@@ -39,6 +40,7 @@ public:
     bool IsDeathRecoveryExpired() const override { return probe.expired; }
     void Interrupt(PlayerbotAI&, InterruptReason reason) override { ++probe.interrupts; probe.reason = reason; }
     void Finish(PlayerbotAI&, ActivityResult) override { ++probe.finishes; }
+    bool AllowsTeleportTransition() const override { return probe.allowsTeleport; }
     bool ControlsMovement() const override { return probe.ownsMovement; }
     bool HoldsNonCombat() const override { return probe.holdsNonCombat; }
 private:
@@ -357,6 +359,87 @@ int main()
     Tick(timer, ai);
     assert(timer.IsActive() && timer.GetActivity() == ActivityType::Free);
     timer.Reset(ai);
+
+    // Instanced worlds and external LFG waits stay under base AI control.
+    {
+        testConfig = {};
+        LoadConfig();
+        probe = {};
+        Player instanceBot;
+        PlayerbotAI instanceAI{&instanceBot};
+        ActivityContext instanceContext(&CreateProbe);
+        Tick(instanceContext, instanceAI);
+        assert(instanceContext.IsActive());
+        probe.result = ActivityResult::Completed;
+        Tick(instanceContext, instanceAI, 1000);
+        assert(instanceContext.GetActivity() == ActivityType::Quest);
+        probe.holdsNonCombat = probe.ownsMovement = true;
+        instanceBot.instance = 1;
+        assert(instanceContext.Update(instanceAI, 100) == PlayerbotAIExtensionResult::ContinueBaseAI);
+        assert(!instanceContext.IsActive() && probe.reason == InterruptReason::WorldChanged);
+        Tick(instanceContext, instanceAI, 100);
+        assert(!instanceContext.IsActive() && instanceContext.GetActivity() == ActivityType::Free);
+        instanceBot.instance = 0;
+        probe.holdsNonCombat = probe.ownsMovement = false;
+        Tick(instanceContext, instanceAI, 100);
+        assert(instanceContext.IsActive());
+
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            probe = {};
+            Player guardedBot;
+            PlayerbotAI guardedAI{&guardedBot};
+            if (mode == 0) guardedBot.inBattleground = true;
+            if (mode == 1) guardedBot.inArena = true;
+            if (mode == 2) guardedBot.usingLfg = true;
+            ActivityContext guarded(&CreateProbe);
+            Tick(guarded, guardedAI);
+            assert(!guarded.IsActive());
+            if (mode < 2)
+            {
+                guardedBot.inBattleground = guardedBot.inArena = false;
+                Tick(guarded, guardedAI);
+                assert(guarded.IsActive());
+                probe.holdsNonCombat = true;
+                guardedBot.inBattleground = mode == 0;
+                guardedBot.inArena = mode == 1;
+                Tick(guarded, guardedAI);
+                assert(!guarded.IsActive() && probe.reason == InterruptReason::WorldChanged);
+            }
+        }
+        probe = {};
+        Player lfgBot;
+        PlayerbotAI lfgAI{&lfgBot};
+        lfgBot.usingLfg = true;
+        ActivityContext lfgContext(&CreateProbe);
+        Tick(lfgContext, lfgAI);
+        assert(!lfgContext.IsActive());
+        lfgBot.usingLfg = false;
+        Tick(lfgContext, lfgAI);
+        assert(lfgContext.IsActive());
+        lfgBot.usingLfg = true;
+        Tick(lfgContext, lfgAI);
+        assert(!lfgContext.IsActive() && probe.reason == InterruptReason::WorldChanged);
+        lfgBot.usingLfg = false;
+        lfgContext.Reset(lfgAI);
+
+        probe = {};
+        Player handoffBot;
+        PlayerbotAI handoffAI{&handoffBot};
+        ActivityContext handoff(&CreateProbe);
+        Tick(handoff, handoffAI);
+        probe.allowsTeleport = true;
+        handoffBot.teleport = true;
+        handoff.Observe(handoffAI);
+        assert(handoff.IsActive() && !handoff.IsPaused() && probe.interrupts == 0);
+        Tick(handoff, handoffAI, 100);
+        assert(handoff.IsActive() && probe.interrupts == 0);
+        handoffBot.teleport = false;
+        handoffBot.instance = 7;
+        handoff.Observe(handoffAI);
+        assert(!handoff.IsActive() && probe.reason == InterruptReason::WorldChanged);
+        handoff.Reset(handoffAI);
+    }
 
     // REST holds only non-combat work and waits for native regeneration. It
     // never writes health or mana, and it always stands the bot on completion.
