@@ -10,7 +10,7 @@
 
 namespace BotLife
 {
-enum class QuestPlanStage { Rejected, Acquire, Hunt, Interact, Explore, AwaitCompletion, TurnIn, Done };
+enum class QuestPlanStage { Rejected, Acquire, Hunt, Interact, Explore, Talk, AwaitCompletion, TurnIn, Done };
 enum class QuestProgress { NotTaken, Active, Complete, Failed, Rewarded };
 enum class QuestPlanReason
 {
@@ -27,7 +27,7 @@ struct QuestSpawn
     bool isGameObject = false;
 };
 
-enum class QuestObjectiveKind { Kill, Loot, GameObject, Explore };
+enum class QuestObjectiveKind { Kill, Loot, GameObject, Explore, Talk };
 
 struct QuestObjectiveData
 {
@@ -55,6 +55,7 @@ struct QuestPlanData
     bool HasExploreObjective() const { return HasKind(QuestObjectiveKind::Explore); }
     bool HasLootObjective() const { return HasKind(QuestObjectiveKind::Loot); }
     bool HasObjectObjective() const { return HasKind(QuestObjectiveKind::GameObject); }
+    bool HasTalkObjective() const { return HasKind(QuestObjectiveKind::Talk); }
 };
 
 struct QuestPlayerSnapshot

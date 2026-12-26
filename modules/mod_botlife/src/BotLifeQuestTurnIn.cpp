@@ -3,6 +3,7 @@
 #include "BotLifeQuestObject.h"
 
 #include "Creature.h"
+#include "DB2Stores.h"
 #include "GameObject.h"
 #include "Map.h"
 #include "ObjectMgr.h"
@@ -18,6 +19,54 @@ bool HasRewardChoice(Quest const& quest)
     for (uint32_t i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
         if (quest.RewardChoiceItemId[i] && quest.RewardChoiceItemCount[i])
             return true;
+    return false;
+}
+
+bool FindPackageReward(Player& bot, Quest const& quest,
+    std::vector<QuestPackageItemEntry const*> const* items, bool filtered, uint32_t& reward)
+{
+    if (!items)
+        return false;
+    for (QuestPackageItemEntry const* entry : *items)
+    {
+        if (!entry || entry->ItemID <= 0 || !entry->ItemQuantity)
+            continue;
+        uint32_t const item = uint32_t(entry->ItemID);
+        if (!sObjectMgr->GetItemTemplate(item))
+            continue;
+        if (filtered && !bot.CanSelectQuestPackageItem(entry))
+            continue;
+        if (bot.CanRewardQuest(&quest, item, false))
+        {
+            reward = item;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SelectQuestReward(Player& bot, Quest const& quest, uint32_t& reward)
+{
+    reward = 0;
+    if (uint32_t const package = quest.GetQuestPackageID())
+    {
+        if (FindPackageReward(bot, quest, sDB2Manager.GetQuestPackageItems(package), true, reward))
+            return true;
+        return FindPackageReward(bot, quest, sDB2Manager.GetQuestPackageItemsFallback(package), false, reward);
+    }
+    if (!quest.GetRewChoiceItemsCount())
+        return true;
+    for (uint32_t i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
+    {
+        uint32_t const item = quest.RewardChoiceItemId[i];
+        if (!item || !quest.RewardChoiceItemCount[i])
+            continue;
+        if (bot.CanRewardQuest(&quest, item, false))
+        {
+            reward = item;
+            return true;
+        }
+    }
     return false;
 }
 }
@@ -36,9 +85,7 @@ char const* QuestExecutionRejection(Player& bot, QuestPlanData const& data)
         return "missing-or-broken-quest";
     if (bot.GetGroup() || quest->HasFlag(QUEST_FLAGS_PARTY_ACCEPT))
         return "group-quest-unsupported";
-    if (quest->GetQuestPackageID())
-        return "reward-package-unsupported";
-    if (quest->GetRewChoiceItemsCount() && !HasRewardChoice(*quest))
+    if (!quest->GetQuestPackageID() && quest->GetRewChoiceItemsCount() && !HasRewardChoice(*quest))
         return "reward-choice-unavailable";
     if (player.progress == QuestProgress::Failed)
         return "failed-quest";
@@ -100,21 +147,10 @@ bool TryTurnInQuest(Player& bot, QuestPlanData const& data, QuestSpawn const& en
     if (!quest || !bot.CanRewardQuest(quest, false))
         return false;
     uint32_t reward = 0;
-    if (quest->GetRewChoiceItemsCount())
+    if (quest->GetQuestPackageID() || quest->GetRewChoiceItemsCount())
     {
-        reason = "reward-choice-unavailable";
-        for (uint32_t i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
-        {
-            uint32_t const item = quest->RewardChoiceItemId[i];
-            if (!item || !quest->RewardChoiceItemCount[i])
-                continue;
-            if (bot.CanRewardQuest(quest, item, false))
-            {
-                reward = item;
-                break;
-            }
-        }
-        if (!reward)
+        reason = quest->GetQuestPackageID() ? "reward-package-unavailable" : "reward-choice-unavailable";
+        if (!SelectQuestReward(bot, *quest, reward))
             return false;
         reason = "native-reward-denied";
     }

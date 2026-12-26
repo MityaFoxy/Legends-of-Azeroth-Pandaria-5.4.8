@@ -98,6 +98,16 @@ int main()
     assert(BuildQuestPlan(explore, player).stage == QuestPlanStage::TurnIn);
     player.counters.clear();
 
+    QuestPlanData talk = data;
+    talk.objectives.front().kind = QuestObjectiveKind::Talk;
+    talk.objectives.front().amount = 1;
+    player.progress = QuestProgress::Active;
+    player.counters.clear();
+    assert(BuildQuestPlan(talk, player).stage == QuestPlanStage::Talk);
+    player.counters[talk.objectives.front().id] = 1;
+    assert(BuildQuestPlan(talk, player).stage == QuestPlanStage::AwaitCompletion);
+    player.counters.clear();
+
     // Multiple objectives are independent; completed ones do not need spawns.
     data.objectives.push_back({11, 300, 7, {}});
     player.progress = QuestProgress::Active;

@@ -79,14 +79,22 @@ struct Quest {
     uint32 GetRewChoiceItemsCount() const { return choices; }
     uint32 GetQuestPackageID() const { return package; }
 };
+struct ItemTemplate {};
+struct QuestPackageItemEntry { uint32 ItemID=0, ItemQuantity=0, DisplayType=0; };
 struct Manager {
     std::set<uint32> quests{42};
     auto const* GetQuestsForAreaTrigger(uint32 id) const { return id==7 ? &quests : nullptr; }
-    Quest quest; bool missing=false,broken=false;
+    Quest quest; ItemTemplate item; bool missing=false,broken=false,missingItem=false;
     Quest const* GetQuestTemplate(uint32) { return missing ? nullptr : &quest; }
+    ItemTemplate const* GetItemTemplate(uint32) { return missingItem ? nullptr : &item; }
     bool IsBrokenQuest(uint32) { return broken; }
 } manager;
 auto* sObjectMgr=&manager;
+struct DB2Manager {
+    std::vector<QuestPackageItemEntry const*> items, fallback;
+    auto const* GetQuestPackageItems(uint32) const { return items.empty() ? nullptr : &items; }
+    auto const* GetQuestPackageItemsFallback(uint32) const { return fallback.empty() ? nullptr : &fallback; }
+} sDB2Manager;
 struct Config {
     bool enabled=false; int32 guid=6,quest=42; std::set<std::string> conflicts;
     std::string assignments;
@@ -179,7 +187,8 @@ struct Player : DamageStats {
     void UpdateAllowedPositionZ(float, float, float&) const { }
     bool world=true,removing=false,group=false,combat=false,casting=false,autorepeat=false,mounted=false;
     bool visible=true,los=true,validAttack=true,interact=true,eligibleReward=true,inventory=true,rewardEffect=true;
-    uint32 state=0,rewards=0,accepts=0,checks=0,inventoryChecks=0,lootAttempts=0,lastReward=0;
+    bool packageSelectable=true,talkCredit=true;
+    uint32 state=0,rewards=0,accepts=0,checks=0,inventoryChecks=0,lootAttempts=0,lastReward=0,talkCalls=0;
     float health=100,mana=100;
     bool usesMana=false;
     bool usableOffhand=false;
@@ -220,11 +229,16 @@ struct Player : DamageStats {
         case P::Rewarded:return QUEST_STATUS_REWARDED;
       } return QUEST_STATUS_NONE;
     }
+    uint32 GetQuestObjectiveCounter(uint32 id) const {
+      auto it=snapshot.counters.find(id); return it==snapshot.counters.end()?0:it->second;
+    }
     bool GetQuestRewardStatus(uint32) const { return snapshot.progress==BotLife::QuestProgress::Rewarded; }
     uint32 FindQuestSlot(uint32) const { return GetQuestRewardStatus(1)?MAX_QUEST_LOG_SIZE:0; }
     bool CanRewardQuest(Quest const*,bool) { ++checks; return eligibleReward; }
     bool CanRewardQuest(Quest const*,uint32,bool) { ++inventoryChecks; return inventory; }
+    bool CanSelectQuestPackageItem(QuestPackageItemEntry const*) const { return packageSelectable; }
     void RewardQuest(Quest const*,uint32 reward,WorldObject*) { ++rewards; lastReward=reward; if(rewardEffect) snapshot.progress=BotLife::QuestProgress::Rewarded; }
+    void TalkedToCreature(uint32, ObjectGuid) { ++talkCalls; if (talkCredit) ++snapshot.counters[1]; }
 };
 using Unit=Creature;
 struct TargetValue { Unit* value=nullptr; Unit* Get() { return value; } void Set(Unit* p) { value=p; } };
@@ -377,7 +391,7 @@ struct Scene {
     Scene() {
       QuestSafety::safe=QuestSafety::stagingSafe=true; QuestSafety::offerDetour=QuestSafety::pendingDetour=false;
       QuestSafety::blockedTarget=QuestSafety::blocker=0;
-      manager={}; allowed=true; eligible={6}; clockMs=1;
+      manager={}; sDB2Manager.items.clear(); sDB2Manager.fallback.clear(); allowed=true; eligible={6}; clockMs=1;
       questObject.near=true; objectBusy=false; objectChecks=0;
       NativeTravelMovement::moves=0; NativeTravelMovement::route=NativeTravelMovement::valid=true;
       NativeTravelMovement::lost=NativeTravelMovement::unsafe=NativeTravelMovement::blocked=false;
@@ -432,6 +446,11 @@ int main() {
         connectedAI=connectedAI2=nullptr;
         exploreRuns.clear();
     }
+    { Scene s; s.data.objectives={{1,30,1,{{11,30,1,1,10,0,0}},QuestObjectiveKind::Talk}};
+      s.bot.snapshot.progress=QuestProgress::Active; s.bot.snapshot.x=10; s.enemy.hostile=false;
+      s.start(); assert(s.tick()==ActivityResult::Running);
+      assert(s.bot.talkCalls==1 && s.bot.snapshot.counters[1]==1);
+      assert(s.tick()==ActivityResult::Running && s.bot.talkCalls==1); }
     { Scene s; s.data.objectives={{1,7,1,{{7,7,1,1,10,0,0}},QuestObjectiveKind::Explore}};
       s.bot.snapshot.progress=QuestProgress::Active; areaEvents=0; s.bot.spline.done=false;
       s.run=MakeQuestExecutor(s.ai,s.data,std::nullopt,true); s.run->Start(s.ai);
@@ -880,6 +899,19 @@ int main() {
       s.bot.inventory=false; char const* reason=nullptr;
       assert(!TryTurnInQuest(s.bot,s.data,s.ender,reason) && !s.bot.rewards);
       assert(std::string(reason)=="reward-choice-unavailable"); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      manager.quest.package=1; QuestPackageItemEntry item{1002,2,0};
+      sDB2Manager.items={&item}; char const* reason=nullptr;
+      assert(TryTurnInQuest(s.bot,s.data,s.ender,reason) && s.bot.rewards==1 && s.bot.lastReward==1002); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      manager.quest.package=1; s.bot.packageSelectable=false;
+      QuestPackageItemEntry item{1002,2,0}; QuestPackageItemEntry fallback{1003,1,0};
+      sDB2Manager.items={&item}; sDB2Manager.fallback={&fallback}; char const* reason=nullptr;
+      assert(TryTurnInQuest(s.bot,s.data,s.ender,reason) && s.bot.rewards==1 && s.bot.lastReward==1003); }
+    { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100;
+      manager.quest.package=1; char const* reason=nullptr;
+      assert(!TryTurnInQuest(s.bot,s.data,s.ender,reason) && !s.bot.rewards);
+      assert(std::string(reason)=="reward-package-unavailable"); }
     { Scene s; s.bot.snapshot.progress=QuestProgress::Complete; s.bot.snapshot.x=100; s.bot.rewardEffect=false;
       s.start(); assert(s.tick()==ActivityResult::Failed && s.bot.rewards==1);
       s.tick(); assert(s.bot.rewards==1); }

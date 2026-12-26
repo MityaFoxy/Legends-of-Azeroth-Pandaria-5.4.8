@@ -16,11 +16,12 @@ uint8_t Priority(QuestPlanStage stage)
     switch (stage)
     {
         case QuestPlanStage::TurnIn: return 0;
-        case QuestPlanStage::Hunt: return 1;
+        case QuestPlanStage::Hunt:
+        case QuestPlanStage::Interact:
+        case QuestPlanStage::Explore:
+        case QuestPlanStage::Talk: return 1;
         case QuestPlanStage::AwaitCompletion: return 2;
         case QuestPlanStage::Acquire: return 3;
-        case QuestPlanStage::Explore: // Solo QuestRun only.
-        case QuestPlanStage::Interact:
         case QuestPlanStage::Rejected:
         case QuestPlanStage::Done:
             return std::numeric_limits<uint8_t>::max();

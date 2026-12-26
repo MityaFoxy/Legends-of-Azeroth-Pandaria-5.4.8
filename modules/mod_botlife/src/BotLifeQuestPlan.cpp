@@ -59,6 +59,7 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
     bool remaining = false;
     bool remainingObject = false;
     bool remainingExplore = false;
+    bool remainingTalk = false;
     for (QuestObjectiveData const& objective : data.objectives)
     {
         auto const counter = player.counters.find(objective.id);
@@ -70,6 +71,7 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         remaining |= left != 0;
         remainingObject |= left != 0 && objective.kind == QuestObjectiveKind::GameObject;
         remainingExplore |= left != 0 && objective.kind == QuestObjectiveKind::Explore;
+        remainingTalk |= left != 0 && objective.kind == QuestObjectiveKind::Talk;
     }
     for (QuestObjectivePlan const& objective : plan.objectives)
         if (objective.remaining && !objective.candidate)
@@ -83,8 +85,10 @@ QuestPlan BuildQuestPlan(QuestPlanData const& data, QuestPlayerSnapshot const& p
         plan.stage = QuestPlanStage::AwaitCompletion;
     else if (remainingExplore)
         plan.stage = QuestPlanStage::Explore;
+    else if (remainingObject)
+        plan.stage = QuestPlanStage::Interact;
     else
-        plan.stage = remainingObject ? QuestPlanStage::Interact : QuestPlanStage::Hunt;
+        plan.stage = remainingTalk ? QuestPlanStage::Talk : QuestPlanStage::Hunt;
     return plan;
 }
 
@@ -97,6 +101,7 @@ char const* ToString(QuestPlanStage stage)
         case QuestPlanStage::Hunt: return "Hunt";
         case QuestPlanStage::Interact: return "Interact";
         case QuestPlanStage::Explore: return "Explore";
+        case QuestPlanStage::Talk: return "Talk";
         case QuestPlanStage::AwaitCompletion: return "AwaitCompletion";
         case QuestPlanStage::TurnIn: return "TurnIn";
         case QuestPlanStage::Done: return "Done";

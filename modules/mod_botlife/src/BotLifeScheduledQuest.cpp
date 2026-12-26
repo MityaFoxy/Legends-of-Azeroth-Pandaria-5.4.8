@@ -44,7 +44,6 @@ constexpr size_t MaxMapIndexes = 8;
 constexpr size_t MaxMapIndexEntries = 512;
 constexpr size_t MaxDiscoveredGiverEntries = 32;
 constexpr size_t MaxDiscoveredQuests = 32;
-constexpr float DiscoveryRadius = 150.0f;
 constexpr int32_t MaxQuestLevelsAboveBot = 3;
 
 std::vector<uint32_t> configuredQuests;
@@ -108,8 +107,6 @@ bool QuickQuestAllowed(Player& bot, Quest const& quest)
 {
     if (!SupportedQuestTemplate(quest, true))
         return false;
-    if (quest.GetQuestPackageID())
-        return false;
     int32_t const level = bot.GetLevel();
     int32_t const questLevel = quest.GetQuestLevel() > 0 ? quest.GetQuestLevel() : level;
     int32_t const lowDiff = sWorld ? sWorld->getIntConfig(CONFIG_QUEST_LOW_LEVEL_HIDE_DIFF) : 4;
@@ -143,12 +140,16 @@ void AppendDiscoveredQuests(Player& bot, std::vector<uint32_t>& candidates)
         return;
 
     std::vector<std::pair<double, uint32_t>> nearbyEntries;
-    double const radiusSquared = double(DiscoveryRadius) * DiscoveryRadius;
+    double const radius = double(GetScheduleSettings().questDiscoveryRadius);
+    double const radiusSquared = radius * radius;
     for (auto const& entry : map->GetCreatureBySpawnIdStore())
     {
         Creature* creature = entry.second;
         if (!creature || !creature->IsInWorld() || creature->GetMap() != map || !creature->IsAlive() ||
             creature->IsInCombat() || !(creature->GetPhaseMask() & bot.GetPhaseMask()))
+            continue;
+        auto const offered = sObjectMgr->GetCreatureQuestRelations(creature->GetEntry());
+        if (offered.begin() == offered.end())
             continue;
         double const dx = double(creature->GetPositionX()) - bot.GetPositionX();
         double const dy = double(creature->GetPositionY()) - bot.GetPositionY();
@@ -201,11 +202,17 @@ void AppendDiscoveredQuests(Player& bot, std::vector<uint32_t>& candidates)
                 discovered.push_back(questId);
         }
     }
-    std::sort(discovered.begin(), discovered.end());
-    discovered.erase(std::unique(discovered.begin(), discovered.end()), discovered.end());
-    if (discovered.size() > MaxDiscoveredQuests)
-        discovered.resize(MaxDiscoveredQuests);
-    candidates.insert(candidates.end(), discovered.begin(), discovered.end());
+    std::unordered_set<uint32_t> seenQuests;
+    std::vector<uint32_t> nearest;
+    nearest.reserve(MaxDiscoveredQuests);
+    for (uint32_t questId : discovered)
+        if (seenQuests.insert(questId).second)
+        {
+            nearest.push_back(questId);
+            if (nearest.size() >= MaxDiscoveredQuests)
+                break;
+        }
+    candidates.insert(candidates.end(), nearest.begin(), nearest.end());
 }
 
 double DistanceSquared(QuestSpawn const& target, QuestPlayerSnapshot const& player)
@@ -223,7 +230,7 @@ double PlanDistanceSquared(QuestPlan const& plan, QuestPlayerSnapshot const& pla
     if (plan.stage == QuestPlanStage::TurnIn && plan.ender)
         return DistanceSquared(*plan.ender, player);
     if (plan.stage == QuestPlanStage::Hunt || plan.stage == QuestPlanStage::Interact ||
-        plan.stage == QuestPlanStage::Explore)
+        plan.stage == QuestPlanStage::Explore || plan.stage == QuestPlanStage::Talk)
     {
         double best = std::numeric_limits<double>::infinity();
         for (QuestObjectivePlan const& objective : plan.objectives)
@@ -541,7 +548,7 @@ void InitializeScheduledQuestData()
     {
         TC_LOG_INFO("server.loading",
             "BotLife scheduled quest discovery mode=auto plan_cache={} map_cache={} map_entries={} radius={}",
-            MaxPlanCacheEntries, MaxMapIndexes, MaxMapIndexEntries, DiscoveryRadius);
+            MaxPlanCacheEntries, MaxMapIndexes, MaxMapIndexEntries, GetScheduleSettings().questDiscoveryRadius);
         return;
     }
     uint32_t loaded = 0, rejected = 0;

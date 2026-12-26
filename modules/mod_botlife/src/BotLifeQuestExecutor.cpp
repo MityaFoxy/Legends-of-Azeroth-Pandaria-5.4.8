@@ -14,6 +14,7 @@
 #include "Creature.h"
 #include "DBCStores.h"
 #include "Log.h"
+#include "Map.h"
 #include "MoveSpline.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -29,15 +30,15 @@ namespace BotLife
 {
 namespace
 {
-std::optional<QuestSpawn> NearestInteractCandidate(QuestPlanData const& data, QuestPlan const& plan,
-    QuestPlayerSnapshot const& player, std::unordered_set<uint32_t> const& excluded)
+std::optional<QuestSpawn> NearestObjectiveCandidate(QuestPlanData const& data, QuestPlan const& plan,
+    QuestPlayerSnapshot const& player, QuestObjectiveKind kind, std::unordered_set<uint32_t> const& excluded)
 {
     std::optional<QuestSpawn> best;
     double bestDistance = std::numeric_limits<double>::infinity();
     size_t const count = std::min(data.objectives.size(), plan.objectives.size());
     for (size_t i = 0; i < count; ++i)
     {
-        if (data.objectives[i].kind != QuestObjectiveKind::GameObject || !plan.objectives[i].remaining)
+        if (data.objectives[i].kind != kind || !plan.objectives[i].remaining)
             continue;
         auto candidate = FindNearestQuestSpawn(data.objectives[i].candidates, player, &excluded);
         if (!candidate)
@@ -55,6 +56,63 @@ std::optional<QuestSpawn> NearestInteractCandidate(QuestPlanData const& data, Qu
         }
     }
     return best;
+}
+
+Creature* FindTalkTarget(Player& bot, QuestSpawn const& target)
+{
+    if (!bot.IsInWorld() || bot.IsDuringRemoveFromWorld() || target.mapId != bot.GetMapId() ||
+        !(target.phaseMask & bot.GetPhaseMask()))
+        return nullptr;
+    Map* map = bot.GetMap();
+    if (!map)
+        return nullptr;
+    Creature* npc = map->GetCreatureBySpawnId(target.guid);
+    if (!npc || !npc->IsInWorld() || !npc->IsAlive() || npc->IsInCombat() ||
+        npc->GetEntry() != target.entry || npc->GetMap() != map ||
+        !(npc->GetPhaseMask() & bot.GetPhaseMask()) || npc->IsHostileTo(&bot) ||
+        !bot.CanSeeOrDetect(npc))
+        return nullptr;
+    return npc;
+}
+
+char const* QuestTalkApproachRejection(Player& bot, QuestSpawn const& target)
+{
+    Creature* npc = FindTalkTarget(bot, target);
+    if (!npc)
+        return "talk-target-unavailable";
+    if (!bot.IsWithinDistInMap(npc, INTERACTION_DISTANCE))
+        return "talk-out-of-range";
+    if (!bot.IsWithinLOSInMap(npc))
+        return "talk-line-of-sight-blocked";
+    return nullptr;
+}
+
+char const* TryTalkToQuestTarget(Player& bot, QuestPlanData const& data, QuestSpawn const& target)
+{
+    if (bot.GetQuestStatus(data.questId) != QUEST_STATUS_INCOMPLETE)
+        return "talk-objective-inactive";
+    QuestObjectiveData const* objective = nullptr;
+    for (QuestObjectiveData const& candidate : data.objectives)
+        if (candidate.kind == QuestObjectiveKind::Talk && candidate.entry == target.entry &&
+            bot.GetQuestObjectiveCounter(candidate.id) < candidate.amount)
+        {
+            objective = &candidate;
+            break;
+        }
+    if (!objective)
+        return "talk-objective-inactive";
+    if (!bot.IsAlive() || bot.IsInCombat() || bot.GetGroup() || bot.IsMounted() ||
+        bot.HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_LOST_CONTROL) ||
+        bot.IsNonMeleeSpellCasted(false))
+        return "talk-interaction-blocked";
+    if (char const* rejection = QuestTalkApproachRejection(bot, target))
+        return rejection;
+    Creature* npc = FindTalkTarget(bot, target);
+    if (!npc)
+        return "talk-target-unavailable";
+    uint32 const before = bot.GetQuestObjectiveCounter(objective->id);
+    bot.TalkedToCreature(npc->GetEntry(), npc->GetGUID());
+    return bot.GetQuestObjectiveCounter(objective->id) > before ? "talked" : "talk-no-quest-progress";
 }
 
 class QuestExecutor final : public ActivityExecutor
@@ -285,12 +343,29 @@ public:
                 if (_visits >= 128)
                     return Fail("target-limit");
                 auto const excluded = ExcludedSpawns();
-                _target = NearestInteractCandidate(_data, plan, player, excluded);
+                _target = NearestObjectiveCandidate(_data, plan, player, QuestObjectiveKind::GameObject, excluded);
             }
             if (!_target)
             {
                 if (_deferred.empty())
                     return Fail("no-quest-object-candidate");
+                WaitForSafety();
+                return ActivityResult::Running;
+            }
+        }
+        else if (_stage == QuestPlanStage::Talk)
+        {
+            if (!_target)
+            {
+                if (_visits >= 128)
+                    return Fail("target-limit");
+                auto const excluded = ExcludedSpawns();
+                _target = NearestObjectiveCandidate(_data, plan, player, QuestObjectiveKind::Talk, excluded);
+            }
+            if (!_target)
+            {
+                if (_deferred.empty())
+                    return Fail("no-quest-talk-candidate");
                 WaitForSafety();
                 return ActivityResult::Running;
             }
@@ -356,21 +431,14 @@ public:
         char const* objectApproachRejection = nullptr;
         if (_stage == QuestPlanStage::Interact)
         {
-            GameObject* object = FindQuestObject(bot, *_target);
-            objectApproachRejection = QuestObjectApproachRejection(bot, object);
-            if (!objectApproachRejection)
-            {
-                _travel.Cancel();
-                CountVisit();
-                QuestObjectUseResult const use = TryUseQuestObject(bot, *object, _data);
-                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=object spawn={} reason={}",
-                    _guid, _data.questId, _target->guid, use.reason);
-                if (use.retryable)
-                    DeferTarget(use.reason);
-                else
-                    RetireTarget();
+            if (TryInteractWithTarget(bot, objectApproachRejection))
                 return ActivityResult::Running;
-            }
+        }
+        char const* talkApproachRejection = nullptr;
+        if (_stage == QuestPlanStage::Talk)
+        {
+            if (TryTalkWithTarget(bot, talkApproachRejection))
+                return ActivityResult::Running;
         }
         if (!_travelling)
         {
@@ -425,9 +493,22 @@ public:
             }
             else if (_stage == QuestPlanStage::Interact)
             {
+                char const* rejection = nullptr;
+                if (TryInteractWithTarget(bot, rejection))
+                    return ActivityResult::Running;
                 CountVisit();
                 TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=object spawn={} reason={}",
-                    _guid, _data.questId, _target->guid, objectApproachRejection);
+                    _guid, _data.questId, _target->guid, rejection);
+                RetireTarget();
+            }
+            else if (_stage == QuestPlanStage::Talk)
+            {
+                char const* rejection = nullptr;
+                if (TryTalkWithTarget(bot, rejection))
+                    return ActivityResult::Running;
+                CountVisit();
+                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=talk spawn={} reason={}",
+                    _guid, _data.questId, _target->guid, rejection);
                 RetireTarget();
             }
             else if (_stage == QuestPlanStage::Explore)
@@ -527,6 +608,42 @@ public:
     char const* FailureReason() const override { return _reason; }
 
 private:
+    bool TryInteractWithTarget(Player& bot, char const*& rejection)
+    {
+        GameObject* object = FindQuestObject(bot, *_target);
+        rejection = QuestObjectApproachRejection(bot, object);
+        if (rejection)
+            return false;
+        _travel.Cancel();
+        _travelling = false;
+        CountVisit();
+        QuestObjectUseResult const use = TryUseQuestObject(bot, *object, _data);
+        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=object spawn={} reason={}",
+            _guid, _data.questId, _target->guid, use.reason);
+        if (use.retryable)
+            DeferTarget(use.reason);
+        else
+            RetireTarget();
+        return true;
+    }
+    bool TryTalkWithTarget(Player& bot, char const*& rejection)
+    {
+        rejection = QuestTalkApproachRejection(bot, *_target);
+        if (rejection)
+            return false;
+        _travel.Cancel();
+        _travelling = false;
+        CountVisit();
+        char const* const reason = TryTalkToQuestTarget(bot, _data, *_target);
+        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=talk spawn={} reason={}",
+            _guid, _data.questId, _target->guid, reason);
+        if (std::strcmp(reason, "talked") == 0)
+            RetireTarget();
+        else
+            DeferTarget(reason);
+        return true;
+    }
+
     bool ObserveExploreCrossing(Player& bot, QuestSpawn const& area)
     {
         auto const* trigger = sAreaTriggerStore.LookupEntry(area.entry);
@@ -575,7 +692,8 @@ private:
 
     bool HasAlternativeSpawns() const
     {
-        return _stage == QuestPlanStage::Hunt || _stage == QuestPlanStage::Interact;
+        return _stage == QuestPlanStage::Hunt || _stage == QuestPlanStage::Interact ||
+            _stage == QuestPlanStage::Talk;
     }
 
     std::unordered_set<uint32_t> ExcludedSpawns()

@@ -27,6 +27,8 @@ QuestObjectiveKind ObjectiveKind(uint8 type)
         return QuestObjectiveKind::Loot;
     if (type == QUEST_OBJECTIVE_GAMEOBJECT)
         return QuestObjectiveKind::GameObject;
+    if (type == QUEST_OBJECTIVE_TALKTO)
+        return QuestObjectiveKind::Talk;
     return QuestObjectiveKind::Kill;
 }
 
@@ -65,7 +67,8 @@ bool Supported(Quest const& quest, bool allowSoloObjective = false)
         bool const item = allowSoloObjective && objective.Type == QUEST_OBJECTIVE_ITEM;
         // A GOOBER activation grants one native quest credit per use.
         bool const object = allowSoloObjective && objective.Type == QUEST_OBJECTIVE_GAMEOBJECT && objective.Amount == 1;
-        if ((!kill && !item && !object) || !objective.ID || objective.ObjectID <= 0 ||
+        bool const talk = allowSoloObjective && objective.Type == QUEST_OBJECTIVE_TALKTO;
+        if ((!kill && !item && !object && !talk) || !objective.ID || objective.ObjectID <= 0 ||
             objective.Amount <= 0 || objective.Flags || objective.StorageIndex < 0 ||
             objective.StorageIndex >= QUEST_OBJECTIVES_COUNT || !ids.insert(objective.ID).second ||
             !slots.insert(objective.StorageIndex).second)
@@ -183,6 +186,12 @@ QuestPlanData LoadQuestPlanData(uint32_t questId, bool allowSoloObjective)
         if (objective.kind == QuestObjectiveKind::Kill)
         {
             hasKill = true;
+            continue;
+        }
+        if (objective.kind == QuestObjectiveKind::Talk)
+        {
+            sources[objective.id].insert(objective.entry);
+            entries.insert(objective.entry);
             continue;
         }
         if (objective.kind != QuestObjectiveKind::Loot)
@@ -320,7 +329,8 @@ QuestPlayerSnapshot ReadQuestPlayer(QuestPlanData const& data, Player& player)
         return snapshot;
     Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
     // No retained core pointers, and fail closed if objectives were reloaded.
-    if (!quest || !Supported(*quest, data.HasLootObjective() || data.HasObjectObjective() || data.HasExploreObjective()) ||
+    if (!quest || !Supported(*quest, data.HasLootObjective() || data.HasObjectObjective() ||
+        data.HasExploreObjective() || data.HasTalkObjective()) ||
         quest->GetObjectives().size() != data.objectives.size())
     {
         snapshot.eligibility = QuestPlanReason::CatalogChanged;

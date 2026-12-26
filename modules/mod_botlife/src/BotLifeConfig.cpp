@@ -55,6 +55,8 @@ void LoadConfig()
         int(config.schedule.outingLimitMs));
     config.schedule.questMaxDistance = std::clamp(
         sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.MaxQuestDistance", 2000), 100, 20000);
+    config.schedule.questDiscoveryRadius = std::clamp(
+        sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.DiscoveryRadius", 500), 50, 2000);
     config.schedule.townDurationMs = std::clamp(
         sConfigMgr->GetIntDefault("AiPlayerbot.BotLife.Scheduler.TownDuration", 120000), 1000, 3600000);
     config.schedule.restDurationMs = std::clamp(

@@ -196,7 +196,7 @@ int main()
     {
         obj.Type = type;
         assert(!Supported(quest));
-        assert(Supported(quest, true) == (type == QUEST_OBJECTIVE_ITEM));
+        assert(Supported(quest, true) == (type == QUEST_OBJECTIVE_ITEM || type == QUEST_OBJECTIVE_TALKTO));
     }
     obj.Type = QUEST_OBJECTIVE_ITEM;
     Quest mixed = quest;

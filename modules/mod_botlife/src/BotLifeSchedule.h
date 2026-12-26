@@ -14,6 +14,7 @@ struct ScheduleSettings
     uint32_t outingLimitMs = 30 * 60 * 1000;
     uint32_t questDurationMs = 10 * 60 * 1000;
     uint32_t questMaxDistance = 2000;
+    uint32_t questDiscoveryRadius = 500;
     uint32_t townDurationMs = 2 * 60 * 1000;
     uint32_t restDurationMs = 60 * 1000;
     uint32_t durationJitterMs = 15000;

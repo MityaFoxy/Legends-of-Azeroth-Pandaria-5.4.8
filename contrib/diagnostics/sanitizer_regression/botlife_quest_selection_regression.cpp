@@ -29,6 +29,10 @@ int main()
     assert(SelectScheduledQuest(candidates) == 8);
     candidates[0].distanceSquared = 1.0;
     assert(SelectScheduledQuest(candidates) == 8);
+    // Active interaction/explore/talk objectives are executable scheduled work, not diagnostic-only.
+    candidates = {{5, QuestPlanStage::Interact, 4.0}, {6, QuestPlanStage::Explore, 1.0},
+        {7, QuestPlanStage::Talk, 2.0}, {8, QuestPlanStage::Hunt, 100.0}};
+    assert(SelectScheduledQuest(candidates) == 6);
 
     // Invalid, terminal and non-finite candidates are never selected.
     candidates = {
