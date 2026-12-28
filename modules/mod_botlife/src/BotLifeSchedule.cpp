@@ -111,8 +111,14 @@ ActivityPlan LifeSchedule::Complete(ActivityType activity, ActivityResult result
             return Plan(ActivityType::Leisure,
                 result == ActivityResult::Failed ? "walk-failed" : "walk-completed");
         case ActivityType::Leisure:
+            if (needs.recovery)
+                return Plan(ActivityType::Rest, "recovery-needed");
             if (result == ActivityResult::Failed)
+            {
+                if (_settings.walkEnabled && needs.canQuest && !needs.service && !_walkBackoffMs)
+                    return Plan(ActivityType::Walk, "leisure-unavailable");
                 return Plan(ActivityType::Free, "leisure-unavailable");
+            }
             return Choose(needs, true);
         case ActivityType::Battleground:
         case ActivityType::Dungeon:
@@ -177,9 +183,11 @@ ActivityPlan LifeSchedule::ChooseWeighted(ScheduleNeeds needs, bool allowQuest)
     add(ActivityType::Leisure);
     if (_settings.walkEnabled && needs.canQuest && !needs.service && !_walkBackoffMs)
         add(ActivityType::Walk);
-    if (_settings.battlegroundEnabled && needs.canQuest && !needs.service && !_battlegroundBackoffMs)
+    if (_settings.battlegroundEnabled && needs.canBattleground && needs.canQuest &&
+        !needs.service && !_battlegroundBackoffMs)
         add(ActivityType::Battleground);
-    if (_settings.dungeonEnabled && needs.canQuest && !needs.service && !_dungeonBackoffMs)
+    if (_settings.dungeonEnabled && needs.canDungeon && needs.canQuest &&
+        !needs.service && !_dungeonBackoffMs)
         add(ActivityType::Dungeon);
 
     uint32_t total = 0;

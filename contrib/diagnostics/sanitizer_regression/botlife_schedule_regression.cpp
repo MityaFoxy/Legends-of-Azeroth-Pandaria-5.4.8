@@ -83,6 +83,18 @@ int main()
     leisure = walking.Complete(ActivityType::Leisure, ActivityResult::Completed, 1000);
     assert(leisure.activity == ActivityType::Leisure); // Failed walk has independent backoff.
 
+    LifeSchedule unsafeLeisure(14, settings);
+    auto alternative = unsafeLeisure.Complete(ActivityType::Leisure, ActivityResult::Failed, 1);
+    assert(alternative.activity == ActivityType::Walk); // Unsafe rest falls back to an alternative break.
+    alternative = unsafeLeisure.Complete(ActivityType::Walk, ActivityResult::Failed, 1000);
+    assert(alternative.activity == ActivityType::Leisure);
+    alternative = unsafeLeisure.Complete(ActivityType::Leisure, ActivityResult::Failed, 1);
+    assert(alternative.activity == ActivityType::Free);
+    LifeSchedule leisureRecovery(14, settings);
+    auto recoveryBreak = leisureRecovery.Complete(ActivityType::Leisure, ActivityResult::Failed, 1,
+        {true, false, true});
+    assert(recoveryBreak.activity == ActivityType::Rest);
+
     LifeSchedule recovered(14, settings);
     recovered.InitialPlan();
     auto recovery = recovered.Complete(ActivityType::Free, ActivityResult::Completed, 1000, {true, false, false});
@@ -150,6 +162,42 @@ int main()
         assert(chosen.count(ActivityType::Leisure));
         assert(chosen.count(ActivityType::Battleground));
         assert(chosen.count(ActivityType::Dungeon));
+
+        ScheduleNeeds noBattleground;
+        noBattleground.canBattleground = false;
+        LifeSchedule bgFiltered(42, advanced);
+        auto bgPlan = bgFiltered.InitialPlan();
+        std::set<ActivityType> bgChosen;
+        for (int i = 0; i < 200; ++i)
+        {
+            ActivityType const current = bgPlan.activity;
+            if (current != ActivityType::Free)
+                bgChosen.insert(current);
+            uint32_t elapsed = bgPlan.durationMs;
+            if (current == ActivityType::Quest)
+                elapsed = std::min<uint32_t>(elapsed, 60000);
+            bgPlan = bgFiltered.Complete(current, ActivityResult::Completed, elapsed, noBattleground);
+        }
+        assert(!bgChosen.count(ActivityType::Battleground));
+        assert(bgChosen.count(ActivityType::Leisure));
+
+        ScheduleNeeds noDungeon;
+        noDungeon.canDungeon = false;
+        LifeSchedule dungeonFiltered(42, advanced);
+        auto dungeonPlan = dungeonFiltered.InitialPlan();
+        std::set<ActivityType> dungeonChosen;
+        for (int i = 0; i < 200; ++i)
+        {
+            ActivityType const current = dungeonPlan.activity;
+            if (current != ActivityType::Free)
+                dungeonChosen.insert(current);
+            uint32_t elapsed = dungeonPlan.durationMs;
+            if (current == ActivityType::Quest)
+                elapsed = std::min<uint32_t>(elapsed, 60000);
+            dungeonPlan = dungeonFiltered.Complete(current, ActivityResult::Completed, elapsed, noDungeon);
+        }
+        assert(!dungeonChosen.count(ActivityType::Dungeon));
+        assert(dungeonChosen.count(ActivityType::Leisure));
 
         LifeSchedule failedQueue(7, advanced);
         failedQueue.InitialPlan();

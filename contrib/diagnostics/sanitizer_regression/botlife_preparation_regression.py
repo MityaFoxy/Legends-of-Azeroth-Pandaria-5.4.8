@@ -31,6 +31,8 @@ mocks = r'''
 #include <tuple>
 using uint8=uint8_t; using uint32=uint32_t; using uint64=uint64_t;
 constexpr float INVALID_HEIGHT=-100000.0f;
+enum { BATTLEGROUND_RB = 32 };
+using BattlegroundTypeId = uint32;
 enum { EQUIPMENT_SLOT_START=0, EQUIPMENT_SLOT_HEAD=0, EQUIPMENT_SLOT_NECK=1,
        EQUIPMENT_SLOT_BODY=3, EQUIPMENT_SLOT_CHEST=4, EQUIPMENT_SLOT_LEGS=6,
        EQUIPMENT_SLOT_HANDS=9, EQUIPMENT_SLOT_MAINHAND=15, EQUIPMENT_SLOT_OFFHAND=16,
@@ -129,6 +131,7 @@ public:
     uint32 level=56,cls=7,spec=263,power=POWER_MANA,phase=1,guid=584,mapId=1;
     float health=100,mana=100,x=0,y=0,z=0;
     bool sickness=false,sitting=false,combat=false,casting=false,mounted=false,interact=true;
+    bool bgAccess=true;
     uint64 money=100; uint32 repairs=0, emotes=0;
     Map map; Motion motion; Spline spline; Spline* movespline=&spline;
     std::map<uint8,Item> items;
@@ -138,6 +141,7 @@ public:
         items[15].proto.Class=items[16].proto.Class=ITEM_CLASS_WEAPON;
     }
     uint32 GetLevel() const { return level; } uint32 GetClass() const { return cls; }
+    bool GetBGAccessByLevel(BattlegroundTypeId) const { return bgAccess; }
     uint32 GetTalentSpecialization() const { return spec; } uint32 GetPowerType() const { return power; }
     uint32 GetMaxPower(uint32) const { return 100; } float GetPowerPct(uint32) const { return mana; }
     float GetHealthPct() const { return health; } bool HasAura(uint32) const { return sickness; }
@@ -315,6 +319,12 @@ int main() {
       leisure->Update(s.ai,1); Creature patrol; patrol.guid=2; patrol.x=5; patrol.hostile=patrol.attackable=true;
       s.bot.map.creatures[2]=&patrol; clockMs+=500;
       assert(leisure->Update(s.ai,500)==ActivityResult::Failed && !s.bot.sitting); }
+    { Scene s; auto needs=ReadScheduleNeeds(s.ai);
+      assert(needs.canBattleground && needs.canDungeon); }
+    { Scene s; s.bot.level=40; s.bot.bgAccess=false; auto needs=ReadScheduleNeeds(s.ai);
+      assert(!needs.canBattleground && needs.canDungeon); }
+    { Scene s; s.bot.level=10; auto needs=ReadScheduleNeeds(s.ai);
+      assert(needs.canBattleground && !needs.canDungeon); }
     { Scene s; s.bot.items[15].durability=10; auto town=CreateServiceExecutor(ActivityType::Town,60000);
       assert(ReadScheduleNeeds(s.ai).service); town->Start(s.ai);
       assert(town->Update(s.ai,1)==ActivityResult::Running && s.bot.repairs==1);

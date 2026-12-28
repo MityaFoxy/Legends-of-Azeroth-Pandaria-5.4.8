@@ -22,7 +22,8 @@ AiPlayerbot.BotLife.StubActivityDuration = 10000
 # an individual initial delay and quest-count/time outing limits. Needs select
 # REST recovery, TOWN local paid repair or LEISURE (safe sitting, even healthy).
 # OutingCooldown forbids starting a new outing after success/failure. Leisure
-# is independent of resource recovery; unavailable leisure yields bounded FREE.
+# is independent of resource recovery; unavailable leisure tries an eligible
+# Walk (when enabled) before yielding bounded FREE.
 # Cooldowns are per live context; they are not persisted across logout/reset yet.
 # QuestIds is an optional explicit override/debug filter (comma-separated,
 # without spaces, up to 4096 ids). Empty or "*" enables automatic discovery:
@@ -72,8 +73,10 @@ AiPlayerbot.BotLife.Scheduler.Leisure.Emote = 0
 # Battleground.Enabled queues solo for random battlegrounds through the native
 # CMSG_BATTLEMASTER_JOIN / CMSG_BATTLEFIELD_PORT handlers, accepts one native
 # invite, waits at most Duration (30 s..1 h) and leaves the queue on timeout or
-# cancellation. BotLife never teleports itself and stops autonomous activities
-# inside battleground/arena/instance maps, leaving base AI control there.
+# cancellation. The scheduler only offers it to bots that pass the template
+# level/access check (BATTLEGROUND_RB currently min level 45). BotLife never
+# teleports itself and stops autonomous activities inside battleground/arena/
+# instance maps, leaving base AI control there.
 AiPlayerbot.BotLife.Scheduler.Battleground.Enabled = 0
 AiPlayerbot.BotLife.Scheduler.Battleground.Duration = 600000
 AiPlayerbot.BotLife.Scheduler.Battleground.Cooldown = 600000

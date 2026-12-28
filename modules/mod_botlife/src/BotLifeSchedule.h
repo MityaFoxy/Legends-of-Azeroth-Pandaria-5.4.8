@@ -36,6 +36,8 @@ struct ScheduleNeeds
     bool recovery = false;
     bool service = false;
     bool canQuest = true;
+    bool canBattleground = true;
+    bool canDungeon = true;
 };
 
 struct ActivityPlan

@@ -15,14 +15,18 @@ namespace BotLife
 {
 ScheduleNeeds ReadScheduleNeeds(PlayerbotAI& ai)
 {
-    if (!ai.GetBot())
-        return {false, false, false};
-    Readiness const readiness = ReadCombatReadiness(*ai.GetBot());
+    Player* bot = ai.GetBot();
+    if (!bot)
+        return {false, false, false, false, false};
+    Readiness const readiness = ReadCombatReadiness(*bot);
     PreparationDecision const decision = EvaluateReadiness(readiness, false);
     bool const recovery = readiness.health < 75 || (readiness.usesMana && readiness.mana < 50) ||
         readiness.resurrectionSickness;
+    bool const canBattleground = bot->GetLevel() >= 10 &&
+        bot->GetBGAccessByLevel(BattlegroundTypeId(BATTLEGROUND_RB));
+    bool const canDungeon = bot->GetLevel() >= 15;
     return {recovery, decision.state == Preparation::Repair,
-        decision.state == Preparation::Ready};
+        decision.state == Preparation::Ready, canBattleground, canDungeon};
 }
 
 namespace
