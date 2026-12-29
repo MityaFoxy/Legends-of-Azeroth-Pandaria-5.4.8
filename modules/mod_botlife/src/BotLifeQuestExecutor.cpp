@@ -163,243 +163,64 @@ public:
         QuestPlayerSnapshot const player = ReadQuestPlayer(_data, bot);
         if (char const* reason = QuestExecutionRejection(bot, _data, player))
             return Fail(reason);
-        if (GetMSTimeDiffToNow(_startedAt) >= 30 * 60 * 1000 || GetMSTimeDiffToNow(_wallStartedAt) >= 45 * 60 * 1000)
+        if (GetMSTimeDiffToNow(_startedAt) >= 30 * 60 * 1000 ||
+            GetMSTimeDiffToNow(_wallStartedAt) >= 45 * 60 * 1000)
             return Fail("quest-timeout");
-        if (!_routeObserved || (player.x - _routeX) * (player.x - _routeX) +
-            (player.y - _routeY) * (player.y - _routeY) + (player.z - _routeZ) * (player.z - _routeZ) >= 9)
-        {
-            _routeObserved = true;
-            _routeX = player.x; _routeY = player.y; _routeZ = player.z;
-            _routeProgressAt = getMSTime();
-        }
-        if (_hadQuest && player.progress == QuestProgress::NotTaken)
-            return Fail("quest-removed"); // Never reaccept or reset a lost quest.
-        for (QuestObjectiveData const& objective : _data.objectives)
-        {
-            auto const current = player.counters.find(objective.id);
-            uint32 const value = current == player.counters.end() ? 0 : current->second;
-            if (value > _counters[objective.id])
-            {
-                _progressAt = getMSTime();
-                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=progress objective={} count={} required={}",
-                    _guid, _data.questId, objective.id, value, objective.amount);
-            }
-        }
-        _counters = player.counters;
+        if (char const* reason = TrackPlayerProgress(player))
+            return Fail(reason);
         QuestPlan const plan = BuildQuestPlan(_data, player, _data.HasExploreObjective());
-        if (plan.stage == QuestPlanStage::Rejected)
-            return Fail(ToString(plan.reason));
-        if (plan.stage == QuestPlanStage::Done)
-            return Fail("rewarded-externally"); // Our own native reward finishes in the interaction below.
-        if (plan.stage != _stage)
-        {
-            ClearTarget();
-            _stage = plan.stage;
-            _detourAttempts = 0; // Each journey stage gets its own bounded search.
-            _detourWaits = 0;
-            _noSafeSince = 0;
-            _routeProgressAt = getMSTime();
-            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=stage stage={}",
-                _guid, _data.questId, ToString(_stage));
-        }
+        if (char const* reason = UpdatePlanStage(plan))
+            return Fail(reason);
         if (_stage == QuestPlanStage::AwaitCompletion)
-        {
-            // Native objective processing must mark Complete.
-            if (GetMSTimeDiffToNow(_progressAt) >= 180000)
-                return Fail("native-completion-timeout");
-            return ActivityResult::Running;
-        }
+            return UpdateAwaitCompletion();
         if (_observeExplore && _stage == QuestPlanStage::Explore && plan.objectives.front().candidate &&
             ObserveExploreCrossing(bot, *plan.objectives.front().candidate))
             return ActivityResult::Running;
         if (_clearance.Active())
-        {
-            ClearanceResult const result = _clearance.Update(elapsed);
-            if (result == ClearanceResult::Failed)
-                DeferTarget();
-            if (result != ClearanceResult::Running)
-                _preparation.RequireRecovery();
-            return ActivityResult::Running; // Next tick rechecks readiness before resuming the preserved route.
-        }
+            return UpdateClearance(elapsed);
         if (_looting)
             return UpdateLoot(bot, elapsed);
         if (!_engaged && !_hunt.IsFighting())
         {
-            if (_preparation.NeedsService())
-            {
-                _travel.Cancel();
-                _travelling = false; // Keep the destination while recovering between sequential fights.
-                _detouring = false; // Replan from the post-service position.
-            }
-            PreparationResult const preparation = _preparation.Update(elapsed);
+            PreparationResult const preparation = UpdatePreparation(elapsed);
             if (preparation == PreparationResult::Failed)
                 return Fail(_preparation.Reason());
             if (preparation == PreparationResult::Waiting)
-            {
-                _startedAt += elapsed;
-                _progressAt += elapsed; // Service time is bounded separately; no synthetic credit.
-                _routeProgressAt = getMSTime(); // Service movement may already have renewed this clock.
                 return ActivityResult::Running;
-            }
         }
         bool const wasWaitingSafety = _waitingSafety;
         if (!_engaged && !_hunt.IsFighting() && GetMSTimeDiffToNow(_routeProgressAt) >= 180000)
-            return Fail("quest-route-no-progress"); // Bound an actually stalled route, including Hunt.
+            return Fail("quest-route-no-progress");
         if (_safetyCooldown && GetMSTimeDiffToNow(_safetyAt) < _safetyDelay)
             return ActivityResult::Running;
         _safetyCooldown = false;
         _waitingSafety = false;
         if (_detouring)
-        {
-            _hunt.Safety().SetTarget(0);
-            if (!_hunt.Safety().CanApproach(_detourPoint) ||
-                (_travel.ControlsMovement() && !_hunt.Safety().RouteSafe()))
-            {
-                DeferTarget();
-                return ActivityResult::Running;
-            }
-            TravelStatus const detour = _travel.Update(elapsed);
-            if (detour == TravelStatus::Arrived)
-            {
-                _travel.Cancel();
-                _detouring = _travelling = false; // Retain the real quest target.
-                _detourAttempts = 0; // Reaching a waypoint renews the consecutive detour budget.
-                _detourWaits = 0;
-                TC_LOG_INFO("playerbots.botlife", "BotLife detour guid={} event=waypoint-reached", _guid);
-            }
-            else if (detour == TravelStatus::Failed || detour == TravelStatus::Cancelled)
-                DeferTarget();
-            return ActivityResult::Running; // No quest credit/timer reset for a waypoint.
-        }
+            return UpdateDetour(elapsed);
         if (_stage == QuestPlanStage::Hunt)
         {
-            if (_engaged)
-            {
-                if (GetMSTimeDiffToNow(_engagedAt) >= 30000 && _hunt.CancelUnstartedAttack(*_target))
-                    RetireTarget();
-                else if (!_hunt.IsAlive(*_target))
-                    FinishHuntCombat(bot);
-                else if (GetMSTimeDiffToNow(_engagedAt) >= 30000 && !_hunt.IsFighting())
-                    RetireTarget();
-                return ActivityResult::Running; // Combat engine owns the target, even before combat flag.
-            }
-            if (_hunt.IsFighting())
-                return ActivityResult::Running;
-            if (bot.IsMounted())
-            {
-                ClearTarget();
-                return ActivityResult::Running;
-            }
-            if (!_target)
-            {
-                if (_visits >= 128)
-                    return Fail("target-limit");
-                auto const excluded = ExcludedSpawns();
-                std::optional<QuestSpawn> obstructed;
-                uint32 blocker = 0;
-                _target = _hunt.Choose(_data, player, excluded, &obstructed, &blocker);
-                if (!_target && obstructed)
-                {
-                    _target = obstructed;
-                    if (TryDetour() || TryClearRoute(blocker))
-                        return ActivityResult::Running;
-                    _target.reset();
-                }
-                if (!_target)
-                {
-                    if (!_noSafeSince)
-                        _noSafeSince = getMSTime();
-                    if (GetMSTimeDiffToNow(_noSafeSince) >= 60000)
-                        return Fail("no-safe-quest-target");
-                    if (!wasWaitingSafety)
-                        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=wait reason=no-safe-quest-target",
-                            _guid, _data.questId);
-                    WaitForSafety();
-                    return ActivityResult::Running;
-                }
-                _noSafeSince = 0;
-            }
-            if (_hunt.CanEngage(*_target))
-            {
-                _travel.Cancel();
-                _travelling = false;
-                if (_hunt.Engage(*_target, false, _data.HasLootObjective() ? &_engagedGuid : nullptr))
-                {
-                    CountVisit();
-                    _engaged = true;
-                    _engagedAt = getMSTime();
-                    TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=engage spawn={} entry={}",
-                        _guid, _data.questId, _target->guid, _target->entry);
-                }
-                else
-                    RetireTarget();
-                return ActivityResult::Running;
-            }
+            if (auto result = UpdateHuntStage(bot, player, wasWaitingSafety))
+                return *result;
         }
-        else if (_stage == QuestPlanStage::Interact)
+        else if (_stage == QuestPlanStage::Interact || _stage == QuestPlanStage::Talk)
         {
-            if (!_target)
-            {
-                if (_visits >= 128)
-                    return Fail("target-limit");
-                auto const excluded = ExcludedSpawns();
-                _target = NearestObjectiveCandidate(_data, plan, player, QuestObjectiveKind::GameObject, excluded);
-            }
-            if (!_target)
-            {
-                if (_deferred.empty())
-                    return Fail("no-quest-object-candidate");
-                WaitForSafety();
-                return ActivityResult::Running;
-            }
-        }
-        else if (_stage == QuestPlanStage::Talk)
-        {
-            if (!_target)
-            {
-                if (_visits >= 128)
-                    return Fail("target-limit");
-                auto const excluded = ExcludedSpawns();
-                _target = NearestObjectiveCandidate(_data, plan, player, QuestObjectiveKind::Talk, excluded);
-            }
-            if (!_target)
-            {
-                if (_deferred.empty())
-                    return Fail("no-quest-talk-candidate");
-                WaitForSafety();
-                return ActivityResult::Running;
-            }
+            QuestObjectiveKind const kind = _stage == QuestPlanStage::Interact ?
+                QuestObjectiveKind::GameObject : QuestObjectiveKind::Talk;
+            char const* const noCandidate = _stage == QuestPlanStage::Interact ?
+                "no-quest-object-candidate" : "no-quest-talk-candidate";
+            if (auto result = SelectObjectiveTarget(plan, player, kind, noCandidate))
+                return *result;
         }
         else if (_stage == QuestPlanStage::Explore)
         {
-            if (_exploreArrived)
-                return GetMSTimeDiffToNow(*_exploreArrived) < 5000 ? ActivityResult::Running : Fail("explore-entry-not-credited");
-
-            auto const& area = *plan.objectives.front().candidate;
-            auto const* trigger = sAreaTriggerStore.LookupEntry(area.entry);
-            if (!trigger)
-                return Fail("missing-explore-area");
-            bool const inside = bot.IsInAreaTrigger(trigger);
-            if (_leavingExplore && !inside)
-            {
-                ClearTarget();
-                _leavingExplore = false;
-            }
-            if (!_target)
-            {
-                // Starting inside needs an actual exit first. Walk towards the ender until outside.
-                _leavingExplore = inside;
-                _target = inside ? plan.ender : plan.objectives.front().candidate;
-            }
+            if (auto result = UpdateExploreTarget(bot, plan))
+                return *result;
         }
         else if (!_target)
         {
-            if (_stage == QuestPlanStage::Acquire)
-                _target = _scheduledStarter ? _scheduledStarter : plan.starter;
-            else
-                _target = plan.ender;
+            _target = _stage == QuestPlanStage::Acquire ?
+                (_scheduledStarter ? _scheduledStarter : plan.starter) : plan.ender;
         }
-
         if (!_target)
             return Fail("missing-target");
         if (_stage == QuestPlanStage::TurnIn && !_hunt.IsFighting())
@@ -408,127 +229,11 @@ public:
             if (FindReachableQuestEnder(bot, _data.questId, *_target, reason))
                 return FinishTurnIn(bot);
         }
-        _hunt.Safety().SetTarget(_stage == QuestPlanStage::Hunt ? _target->guid : 0);
-        if (!_hunt.Safety().CanApproach(RouteTarget()) || (_travel.ControlsMovement() && !_hunt.Safety().RouteSafe()))
-        {
-            if (std::strcmp(_hunt.Safety().Reason(), "hostile-on-route") == 0)
-            {
-                uint32 const blocker = _hunt.Safety().Blocker();
-                if (TryDetour() || TryClearRoute(blocker))
-                    return ActivityResult::Running;
-            }
-            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=unsafe-route spawn={}",
-                _guid, _data.questId, _target->guid);
-            if (HasAlternativeSpawns())
-                DeferTarget();
-            else
-            {
-                ClearTarget();
-                WaitForSafety();
-            }
-            return ActivityResult::Running;
-        }
-        char const* objectApproachRejection = nullptr;
-        if (_stage == QuestPlanStage::Interact)
-        {
-            if (TryInteractWithTarget(bot, objectApproachRejection))
-                return ActivityResult::Running;
-        }
-        char const* talkApproachRejection = nullptr;
-        if (_stage == QuestPlanStage::Talk)
-        {
-            if (TryTalkWithTarget(bot, talkApproachRejection))
-                return ActivityResult::Running;
-        }
-        if (!_travelling)
-        {
-            TravelTarget target = _context;
-            target.x = _target->x; target.y = _target->y; target.z = _target->z;
-            StartTravel(target);
-            _travelling = true;
-            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=travel stage={} spawn={} entry={}",
-                _guid, _data.questId, ToString(_stage), _target->guid, _target->entry);
-        }
-        TravelStatus const travel = _travel.Update(elapsed);
-        if (_stage == QuestPlanStage::Hunt && _travel.ControlsMovement())
-            CountVisit(); // A rejected spline is not a visit; successful dispatch is.
-        if (travel == TravelStatus::Failed || travel == TravelStatus::Cancelled)
-        {
-            if (_travel.GetFailure() == TravelFailure::UnsafeRoute &&
-                std::strcmp(_hunt.Safety().Reason(), "hostile-on-route") == 0)
-            {
-                uint32 const blocker = _hunt.Safety().Blocker();
-                if (TryDetour() || TryClearRoute(blocker))
-                    return ActivityResult::Running;
-            }
-            if (_travel.GetFailure() == TravelFailure::UnsafeRoute)
-            {
-                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=skip spawn={} reason={}",
-                    _guid, _data.questId, _target->guid, ToString(_travel.GetFailure()));
-                if (HasAlternativeSpawns())
-                    DeferTarget();
-                else
-                {
-                    // Acquire and TurnIn use the interaction target selected by the planner.
-                    ClearTarget();
-                    WaitForSafety();
-                }
-                return ActivityResult::Running;
-            }
-            if (!HasAlternativeSpawns() || _travel.GetFailure() == TravelFailure::MovementLost ||
-                _travel.GetFailure() == TravelFailure::InvalidTarget || _travel.GetFailure() == TravelFailure::RecoveryExhausted)
-                return Fail(ToString(_travel.GetFailure()));
-            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=skip spawn={} reason={}",
-                _guid, _data.questId, _target->guid, ToString(_travel.GetFailure()));
-            RetireTarget();
-        }
-        else if (travel == TravelStatus::Arrived)
-        {
-            _travel.Cancel();
-            _travelling = false;
-            if (_stage == QuestPlanStage::Hunt)
-            {
-                CountVisit(); // Includes inspecting a spawn location already underfoot.
-                RetireTarget(); // No live eligible target at the cached location; try another spawn.
-            }
-            else if (_stage == QuestPlanStage::Interact)
-            {
-                char const* rejection = nullptr;
-                if (TryInteractWithTarget(bot, rejection))
-                    return ActivityResult::Running;
-                CountVisit();
-                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=object spawn={} reason={}",
-                    _guid, _data.questId, _target->guid, rejection);
-                RetireTarget();
-            }
-            else if (_stage == QuestPlanStage::Talk)
-            {
-                char const* rejection = nullptr;
-                if (TryTalkWithTarget(bot, rejection))
-                    return ActivityResult::Running;
-                CountVisit();
-                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=talk spawn={} reason={}",
-                    _guid, _data.questId, _target->guid, rejection);
-                RetireTarget();
-            }
-            else if (_stage == QuestPlanStage::Explore)
-            {
-                if (_leavingExplore)
-                    return Fail("no-exit-on-explore-route");
-                _exploreArrived = getMSTime();
-            }
-            else if (_stage == QuestPlanStage::Acquire)
-            {
-                if (!TryAcceptQuest(bot, _data, *_target, _reason))
-                    return Fail(_reason);
-                _hadQuest = true;
-                _progressAt = getMSTime();
-                ClearTarget();
-            }
-            else
-                return FinishTurnIn(bot);
-        }
-        return _result;
+        if (auto result = UpdateRouteSafety())
+            return *result;
+        if (auto result = TryStageInteraction(bot))
+            return *result;
+        return UpdateTravel(bot, elapsed);
     }
     void Pause(PlayerbotAI&) override
     {
@@ -608,6 +313,340 @@ public:
     char const* FailureReason() const override { return _reason; }
 
 private:
+    char const* TrackPlayerProgress(QuestPlayerSnapshot const& player)
+    {
+        if (!_routeObserved || (player.x - _routeX) * (player.x - _routeX) +
+            (player.y - _routeY) * (player.y - _routeY) + (player.z - _routeZ) * (player.z - _routeZ) >= 9)
+        {
+            _routeObserved = true;
+            _routeX = player.x; _routeY = player.y; _routeZ = player.z;
+            _routeProgressAt = getMSTime();
+        }
+        if (_hadQuest && player.progress == QuestProgress::NotTaken)
+            return "quest-removed";
+        for (QuestObjectiveData const& objective : _data.objectives)
+        {
+            auto const current = player.counters.find(objective.id);
+            uint32 const value = current == player.counters.end() ? 0 : current->second;
+            if (value > _counters[objective.id])
+            {
+                _progressAt = getMSTime();
+                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=progress objective={} count={} required={}",
+                    _guid, _data.questId, objective.id, value, objective.amount);
+            }
+        }
+        _counters = player.counters;
+        return nullptr;
+    }
+    char const* UpdatePlanStage(QuestPlan const& plan)
+    {
+        if (plan.stage == QuestPlanStage::Rejected)
+            return ToString(plan.reason);
+        if (plan.stage == QuestPlanStage::Done)
+            return "rewarded-externally";
+        if (plan.stage != _stage)
+        {
+            ClearTarget();
+            _stage = plan.stage;
+            _detourAttempts = 0;
+            _detourWaits = 0;
+            _noSafeSince = 0;
+            _routeProgressAt = getMSTime();
+            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=stage stage={}",
+                _guid, _data.questId, ToString(_stage));
+        }
+        return nullptr;
+    }
+    ActivityResult UpdateAwaitCompletion()
+    {
+        if (GetMSTimeDiffToNow(_progressAt) >= 180000)
+            return Fail("native-completion-timeout");
+        return ActivityResult::Running;
+    }
+    ActivityResult UpdateClearance(uint32_t elapsed)
+    {
+        ClearanceResult const result = _clearance.Update(elapsed);
+        if (result == ClearanceResult::Failed)
+            DeferTarget();
+        if (result != ClearanceResult::Running)
+            _preparation.RequireRecovery();
+        return ActivityResult::Running;
+    }
+    PreparationResult UpdatePreparation(uint32_t elapsed)
+    {
+        if (_preparation.NeedsService())
+        {
+            _travel.Cancel();
+            _travelling = false;
+            _detouring = false;
+        }
+        PreparationResult const preparation = _preparation.Update(elapsed);
+        if (preparation == PreparationResult::Waiting)
+        {
+            _startedAt += elapsed;
+            _progressAt += elapsed;
+            _routeProgressAt = getMSTime();
+        }
+        return preparation;
+    }
+    ActivityResult UpdateDetour(uint32_t elapsed)
+    {
+        _hunt.Safety().SetTarget(0);
+        if (!_hunt.Safety().CanApproach(_detourPoint) ||
+            (_travel.ControlsMovement() && !_hunt.Safety().RouteSafe()))
+        {
+            DeferTarget();
+            return ActivityResult::Running;
+        }
+        TravelStatus const detour = _travel.Update(elapsed);
+        if (detour == TravelStatus::Arrived)
+        {
+            _travel.Cancel();
+            _detouring = _travelling = false;
+            _detourAttempts = 0;
+            _detourWaits = 0;
+            TC_LOG_INFO("playerbots.botlife", "BotLife detour guid={} event=waypoint-reached", _guid);
+            return ActivityResult::Running;
+        }
+        if (detour == TravelStatus::Failed || detour == TravelStatus::Cancelled)
+            DeferTarget();
+        return ActivityResult::Running;
+    }
+    std::optional<ActivityResult> UpdateHuntStage(Player& bot, QuestPlayerSnapshot const& player, bool wasWaitingSafety)
+    {
+        if (_engaged)
+        {
+            if (GetMSTimeDiffToNow(_engagedAt) >= 30000 && _hunt.CancelUnstartedAttack(*_target))
+                RetireTarget();
+            else if (!_hunt.IsAlive(*_target))
+                FinishHuntCombat(bot);
+            else if (GetMSTimeDiffToNow(_engagedAt) >= 30000 && !_hunt.IsFighting())
+                RetireTarget();
+            return ActivityResult::Running;
+        }
+        if (_hunt.IsFighting())
+            return ActivityResult::Running;
+        if (bot.IsMounted())
+        {
+            ClearTarget();
+            return ActivityResult::Running;
+        }
+        if (!_target)
+        {
+            if (_visits >= 128)
+                return Fail("target-limit");
+            auto const excluded = ExcludedSpawns();
+            std::optional<QuestSpawn> obstructed;
+            uint32 blocker = 0;
+            _target = _hunt.Choose(_data, player, excluded, &obstructed, &blocker);
+            if (!_target && obstructed)
+            {
+                _target = obstructed;
+                if (TryDetour() || TryClearRoute(blocker))
+                    return ActivityResult::Running;
+                _target.reset();
+            }
+            if (!_target)
+            {
+                if (!_noSafeSince)
+                    _noSafeSince = getMSTime();
+                if (GetMSTimeDiffToNow(_noSafeSince) >= 60000)
+                    return Fail("no-safe-quest-target");
+                if (!wasWaitingSafety)
+                    TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=wait reason=no-safe-quest-target",
+                        _guid, _data.questId);
+                WaitForSafety();
+                return ActivityResult::Running;
+            }
+            _noSafeSince = 0;
+        }
+        if (_hunt.CanEngage(*_target))
+        {
+            _travel.Cancel();
+            _travelling = false;
+            if (_hunt.Engage(*_target, false, _data.HasLootObjective() ? &_engagedGuid : nullptr))
+            {
+                CountVisit();
+                _engaged = true;
+                _engagedAt = getMSTime();
+                TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=engage spawn={} entry={}",
+                    _guid, _data.questId, _target->guid, _target->entry);
+            }
+            else
+                RetireTarget();
+            return ActivityResult::Running;
+        }
+        return std::nullopt;
+    }
+    std::optional<ActivityResult> SelectObjectiveTarget(QuestPlan const& plan, QuestPlayerSnapshot const& player,
+        QuestObjectiveKind kind, char const* noCandidateReason)
+    {
+        if (!_target)
+        {
+            if (_visits >= 128)
+                return Fail("target-limit");
+            auto const excluded = ExcludedSpawns();
+            _target = NearestObjectiveCandidate(_data, plan, player, kind, excluded);
+        }
+        if (!_target)
+        {
+            if (_deferred.empty())
+                return Fail(noCandidateReason);
+            WaitForSafety();
+            return ActivityResult::Running;
+        }
+        return std::nullopt;
+    }
+    std::optional<ActivityResult> UpdateExploreTarget(Player& bot, QuestPlan const& plan)
+    {
+        if (_exploreArrived)
+            return GetMSTimeDiffToNow(*_exploreArrived) < 5000 ? ActivityResult::Running : Fail("explore-entry-not-credited");
+        auto const& area = *plan.objectives.front().candidate;
+        auto const* trigger = sAreaTriggerStore.LookupEntry(area.entry);
+        if (!trigger)
+            return Fail("missing-explore-area");
+        bool const inside = bot.IsInAreaTrigger(trigger);
+        if (_leavingExplore && !inside)
+        {
+            ClearTarget();
+            _leavingExplore = false;
+        }
+        if (!_target)
+        {
+            _leavingExplore = inside;
+            _target = inside ? plan.ender : plan.objectives.front().candidate;
+        }
+        return std::nullopt;
+    }
+    std::optional<ActivityResult> UpdateRouteSafety()
+    {
+        _hunt.Safety().SetTarget(_stage == QuestPlanStage::Hunt ? _target->guid : 0);
+        if (_hunt.Safety().CanApproach(RouteTarget()) &&
+            (!_travel.ControlsMovement() || _hunt.Safety().RouteSafe()))
+            return std::nullopt;
+        if (std::strcmp(_hunt.Safety().Reason(), "hostile-on-route") == 0)
+        {
+            uint32 const blocker = _hunt.Safety().Blocker();
+            if (TryDetour() || TryClearRoute(blocker))
+                return ActivityResult::Running;
+        }
+        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=unsafe-route spawn={}",
+            _guid, _data.questId, _target->guid);
+        if (HasAlternativeSpawns())
+            DeferTarget();
+        else
+        {
+            ClearTarget();
+            WaitForSafety();
+        }
+        return ActivityResult::Running;
+    }
+    std::optional<ActivityResult> TryStageInteraction(Player& bot)
+    {
+        char const* rejection = nullptr;
+        if (_stage == QuestPlanStage::Interact && TryInteractWithTarget(bot, rejection))
+            return ActivityResult::Running;
+        if (_stage == QuestPlanStage::Talk && TryTalkWithTarget(bot, rejection))
+            return ActivityResult::Running;
+        return std::nullopt;
+    }
+    ActivityResult UpdateTravel(Player& bot, uint32_t elapsed)
+    {
+        if (!_travelling)
+        {
+            TravelTarget target = _context;
+            target.x = _target->x; target.y = _target->y; target.z = _target->z;
+            StartTravel(target);
+            _travelling = true;
+            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=travel stage={} spawn={} entry={}",
+                _guid, _data.questId, ToString(_stage), _target->guid, _target->entry);
+        }
+        TravelStatus const travel = _travel.Update(elapsed);
+        if (_stage == QuestPlanStage::Hunt && _travel.ControlsMovement())
+            CountVisit();
+        if (travel == TravelStatus::Failed || travel == TravelStatus::Cancelled)
+            return HandleTravelFailure();
+        if (travel == TravelStatus::Arrived)
+            return HandleTravelArrival(bot);
+        return _result;
+    }
+    ActivityResult HandleTravelFailure()
+    {
+        if (_travel.GetFailure() == TravelFailure::UnsafeRoute &&
+            std::strcmp(_hunt.Safety().Reason(), "hostile-on-route") == 0)
+        {
+            uint32 const blocker = _hunt.Safety().Blocker();
+            if (TryDetour() || TryClearRoute(blocker))
+                return ActivityResult::Running;
+        }
+        if (_travel.GetFailure() == TravelFailure::UnsafeRoute)
+        {
+            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=skip spawn={} reason={}",
+                _guid, _data.questId, _target->guid, ToString(_travel.GetFailure()));
+            if (HasAlternativeSpawns())
+                DeferTarget();
+            else
+            {
+                ClearTarget();
+                WaitForSafety();
+            }
+            return ActivityResult::Running;
+        }
+        if (!HasAlternativeSpawns() || _travel.GetFailure() == TravelFailure::MovementLost ||
+            _travel.GetFailure() == TravelFailure::InvalidTarget || _travel.GetFailure() == TravelFailure::RecoveryExhausted)
+            return Fail(ToString(_travel.GetFailure()));
+        TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=skip spawn={} reason={}",
+            _guid, _data.questId, _target->guid, ToString(_travel.GetFailure()));
+        RetireTarget();
+        return _result;
+    }
+    ActivityResult HandleTravelArrival(Player& bot)
+    {
+        _travel.Cancel();
+        _travelling = false;
+        if (_stage == QuestPlanStage::Hunt)
+        {
+            CountVisit();
+            RetireTarget();
+        }
+        else if (_stage == QuestPlanStage::Interact)
+        {
+            char const* rejection = nullptr;
+            if (TryInteractWithTarget(bot, rejection))
+                return ActivityResult::Running;
+            CountVisit();
+            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=object spawn={} reason={}",
+                _guid, _data.questId, _target->guid, rejection);
+            RetireTarget();
+        }
+        else if (_stage == QuestPlanStage::Talk)
+        {
+            char const* rejection = nullptr;
+            if (TryTalkWithTarget(bot, rejection))
+                return ActivityResult::Running;
+            CountVisit();
+            TC_LOG_INFO("playerbots.botlife", "BotLife quest-run guid={} quest={} event=talk spawn={} reason={}",
+                _guid, _data.questId, _target->guid, rejection);
+            RetireTarget();
+        }
+        else if (_stage == QuestPlanStage::Explore)
+        {
+            if (_leavingExplore)
+                return Fail("no-exit-on-explore-route");
+            _exploreArrived = getMSTime();
+        }
+        else if (_stage == QuestPlanStage::Acquire)
+        {
+            if (!TryAcceptQuest(bot, _data, *_target, _reason))
+                return Fail(_reason);
+            _hadQuest = true;
+            _progressAt = getMSTime();
+            ClearTarget();
+        }
+        else
+            return FinishTurnIn(bot);
+        return _result;
+    }
     bool TryInteractWithTarget(Player& bot, char const*& rejection)
     {
         GameObject* object = FindQuestObject(bot, *_target);
