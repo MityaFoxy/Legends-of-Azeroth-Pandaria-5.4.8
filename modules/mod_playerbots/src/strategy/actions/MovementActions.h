@@ -98,6 +98,7 @@ private:
         G3D::Vector3 blockedFrom{0, 0, 0}, blockedTo{0, 0, 0};
     };
 
+    struct NavigationPathSearch;
     bool ValidateWaterConnection(G3D::Vector3 const& from, G3D::Vector3 const& to);
     bool ValidateGroundConnection(G3D::Vector3 const& from, G3D::Vector3 const& to);
     Movement::PointsArray SearchForBestPath(float x, float y, float z, bool& usingNavigation,

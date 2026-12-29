@@ -38,7 +38,10 @@ point_path = "src/server/game/Movement/MovementGenerators/PointMovementGenerator
 methods = [method(action_path, "bool IsNavigationEndpointReached(")]
 methods += [method(action_path, signature) for signature in (
     "bool MovementAction::ValidateWaterConnection(", "bool MovementAction::ValidateGroundConnection(",
-    "void MovementAction::LogNavigationResult(", "Movement::PointsArray MovementAction::SearchForBestPath(",
+    "void MovementAction::LogNavigationResult(")]
+methods += [method(action_path, "struct MovementAction::NavigationPathSearch") + ";"]
+methods += [method(action_path, signature) for signature in (
+    "Movement::PointsArray MovementAction::SearchForBestPath(",
     "bool MovementAction::CanStartGroundMovement(", "void MovementAction::TrackGroundMovement(",
     "void MovementAction::LogStuckResult(", "void MovementAction::CheckStuck(")]
 methods += ["template<class T>\n" + method(point_path, signature) for signature in (
@@ -71,6 +74,7 @@ struct ActionExecutionTrace {
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -310,6 +314,7 @@ struct LastMovement {
 struct Config { uint32 navigationMaxAttempts=5,navigationLogInterval=30000,stuckTimeout=4000,stuckMaxAttempts=3; } config;
 Config* sPlayerbotAIConfig=&config;
 struct MovementAction {
+    struct NavigationPathSearch;
     Unit* bot;
     LastMovement last;
     std::string getName() const { return "fixture movement"; }

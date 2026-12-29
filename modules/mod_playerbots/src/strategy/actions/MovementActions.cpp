@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <optional>
 #include <string>
 #include <algorithm>
 
@@ -1137,30 +1138,47 @@ bool MovementAction::ValidateGroundConnection(G3D::Vector3 const& from, G3D::Vec
     return true;
 }
 
-Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float z, bool& usingNavigation, bool normalOnly, uint32 recoveryAttempt,
-    G3D::Vector3 const* startPosition)
+struct MovementAction::NavigationPathSearch
 {
-    usingNavigation = true;
-    G3D::Vector3 const start = startPosition ? *startPosition
-        : G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-    G3D::Vector3 const destination(x, y, z);
-    if (!Trinity::IsValidMapCoord(start.x, start.y, start.z) || !Trinity::IsValidMapCoord(x, y, z))
+    MovementAction& owner;
+    Player* bot;
+    float x;
+    float y;
+    float z;
+    bool& usingNavigation;
+    bool normalOnly;
+    uint32 recoveryAttempt;
+    G3D::Vector3 start;
+    G3D::Vector3 destination;
+    NavigationDetourState* detour;
+    float distance = 0.0f;
+    uint32 limit = 1;
+    uint32 attempts = 0;
+    uint32 lastType = PATHFIND_BLANK;
+    char const* reason = "no-path";
+    NavigationDiagnostics diagnostics;
+    bool unavailable = false;
+    bool startBridge = false;
+    bool avoidLiquids = false;
+    bool hasObstruction = false;
+    G3D::Vector3 obstruction;
+    uint32 now = 0;
+    bool aroundObstruction = false;
+    G3D::Vector3 origin;
+    Movement::PointsArray bypass;
+    float bypassRemaining = 0.0f;
+
+    NavigationPathSearch(MovementAction& action, float px, float py, float pz, bool& navigation,
+        bool onlyNormal, uint32 recovery, G3D::Vector3 const* startPosition, NavigationDetourState& detourState)
+        : owner(action), bot(action.bot), x(px), y(py), z(pz), usingNavigation(navigation),
+          normalOnly(onlyNormal), recoveryAttempt(recovery),
+          start(startPosition ? *startPosition
+              : G3D::Vector3(action.bot->GetPositionX(), action.bot->GetPositionY(), action.bot->GetPositionZ())),
+          destination(px, py, pz), detour(&detourState)
     {
-        LogNavigationResult("rejected", "invalid-coordinates", 0, 0, x, y, z, true);
-        return {};
-    }
-    float const distance = (destination - start).length();
-    if (distance <= 0.01f)
-    {
-        // Empty here means there is no displacement, not a failed navmesh query.
-        // Keep callers' existing failure result and expose this distinction.
-        ActionExecutionTrace::Fail("path/no-distance");
-        if (ActionExecutionTrace::Enabled())
-            LogNavigationResult("rejected", "no-distance", PATHFIND_BLANK, 0, x, y, z, false);
-        return {};
     }
 
-    auto retainReplanOverlap = [](Movement::PointsArray& points)
+    static void RetainReplanOverlap(Movement::PointsArray& points)
     {
         // Restart before, rather than exactly on, a point-buffer boundary.
         // Nearest-poly selection at the last smoothed point can choose an
@@ -1178,73 +1196,23 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
             --end;
         }
         points.resize(end + 1);
-    };
+    }
 
-    // Nearby underwater gameplay is three-dimensional. A verified swim inside
-    // the liquid volume need not climb to the surface just to reach its target.
-    if (!recoveryAttempt && bot->IsUnderWater() && (bot->GetMap()->GetLiquidStatus(bot->GetPhaseMask(), x, y, z,
-        MAP_ALL_LIQUIDS, nullptr, bot->GetCollisionHeight()) & LIQUID_MAP_UNDER_WATER)
-        && ValidateWaterConnection(start, destination))
-        return {start, destination};
+    void RememberContinuation(Movement::PointsArray const& points)
+    {
+        detour->continuation.assign(points.begin(), points.end());
+        detour->updatedAt = now;
+    }
 
-    uint32 const limit = std::clamp<uint32>(sPlayerbotAIConfig->navigationMaxAttempts, 1, 10);
-    uint32 attempts = 0;
-    uint32 lastType = PATHFIND_BLANK;
-    char const* reason = "no-path";
-    NavigationDiagnostics diagnostics;
-    auto logResult = [&](char const* outcome, char const* resultReason, uint32 type, bool warning)
+    void LogResult(char const* outcome, char const* resultReason, uint32 type, bool warning)
     {
         diagnostics.lastReason = reason;
         diagnostics.lastType = lastType;
-        LogNavigationResult(outcome, resultReason, type, attempts, x, y, z, warning, &diagnostics);
-    };
-    bool unavailable = false;
-    bool startBridge = false;
-    bool avoidLiquids = false;
-    bool hasObstruction = false;
-    G3D::Vector3 obstruction;
-    NavigationDetourState& detour = AI_VALUE(LastMovement&, "last movement").navigationDetour;
-    uint32 const now = getMSTime();
-    if (detour.mapId != bot->GetMapId() || detour.instanceId != bot->GetInstanceId()
-        || (detour.goal - destination).length() > 10.0f || getMSTimeDiff(detour.updatedAt, now) > 60000)
-    {
-        detour = {};
-        detour.mapId = bot->GetMapId();
-        detour.instanceId = bot->GetInstanceId();
-        detour.goal = destination;
+        owner.LogNavigationResult(outcome, resultReason, type, attempts, x, y, z, warning, &diagnostics);
     }
-    auto rememberContinuation = [&](Movement::PointsArray const& points)
+
+    void RecordObstruction(char const* stage, Movement::PointsArray const& points)
     {
-        detour.continuation.assign(points.begin(), points.end());
-        detour.updatedAt = now;
-    };
-    auto query = [&](G3D::Vector3 const& from, G3D::Vector3 const& to, bool completeOnly,
-        char const* stage) -> Movement::PointsArray
-    {
-        if (attempts >= limit)
-            return {};
-        ++attempts;
-        diagnostics.stage = stage;
-        diagnostics.queryFrom = from;
-        diagnostics.queryTo = to;
-        // Private bounded query: never resize/mutate the shared NPC query.
-        PathGenerator gen(bot, 4096);
-        // A deeply submerged start still needs a corridor to the shore.
-        // Connect to its water polygon with a checked swimming segment below,
-        // instead of letting the core replace the whole route with a shortcut.
-        gen.SetUseWaterShortcut(false);
-        gen.SetTravelSpeeds(bot->GetSpeed(MOVE_RUN), avoidLiquids ? 0.01f : bot->GetSpeed(MOVE_SWIM));
-        uint32 const queryStart = getMSTime();
-        bool const calculated = gen.CalculatePath(to.x, to.y, to.z, false, false, false, &from);
-        PathType const type = gen.GetPathType();
-        lastType = type;
-        reason = gen.GetPathFailureReason();
-        if (std::string(reason) == "unsafe-surface-normalization" || std::string(reason) == "smoothing-loop")
-            avoidLiquids = true;
-        // No amount of waypoint searching can repair a missing map or query.
-        unavailable = !gen.HasNavigationData() || (type & PATHFIND_NOT_USING_PATH);
-        Movement::PointsArray points = gen.GetPath();
-        diagnostics.endOffset = points.empty() ? -1.0f : (points.back() - to).length();
         if (std::string(reason) == "path-body-obstructed" && points.size() >= 2)
         {
             // NormalizePath truncates at the first blocked segment. Copy its
@@ -1272,28 +1240,70 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
             obstruction = points[points.size() - 2];
             hasObstruction = true;
         }
+    }
+
+    void RecordStartBridge(G3D::Vector3 const& from, PathType type, Movement::PointsArray const& points)
+    {
         startBridge = false;
         if (!points.empty() && ((type & PATHFIND_FARFROMPOLY_START) || (points.front() - from).length() > 1.0f))
-            startBridge = ValidateWaterConnection(from, points.front());
+            startBridge = owner.ValidateWaterConnection(from, points.front());
+    }
+
+    void LogQuery(G3D::Vector3 const& from, G3D::Vector3 const& to, bool calculated, PathType type,
+        PathGenerator& gen, Movement::PointsArray const& points, uint32 queryStart)
+    {
         TC_LOG_DEBUG("playerbots.navigation", "bot={} map={} instance={} attempt={}/{} from=({},{},{}) to=({},{},{}) calculated={} pathType={} queryStatus={} queryNodes={} reason={} points={} startOffset={} endOffset={} progress={} queryMs={}",
             bot->GetGUID().GetCounter(), bot->GetMapId(), bot->GetInstanceId(), attempts, limit,
             from.x, from.y, from.z, to.x, to.y, to.z, calculated, uint32(type), gen.GetPathQueryStatus(), gen.GetPathQueryNodeLimit(), reason, points.size(),
             points.empty() ? -1.0f : (points.front() - from).length(),
             points.empty() ? -1.0f : (points.back() - to).length(),
             points.empty() ? -1.0f : (points.back() - from).length(), getMSTimeDiff(queryStart, getMSTime()));
-        if (!calculated || !(type & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE | PATHFIND_SHORT)) ||
-            (type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH))
-            || ((type & PATHFIND_FARFROMPOLY_START) && !startBridge))
-            return {};
+    }
+
+    bool QueryPath(G3D::Vector3 const& from, G3D::Vector3 const& to, char const* stage,
+        PathType& type, Movement::PointsArray& points)
+    {
+        diagnostics.stage = stage;
+        diagnostics.queryFrom = from;
+        diagnostics.queryTo = to;
+        // Private bounded query: never resize/mutate the shared NPC query.
+        PathGenerator gen(bot, 4096);
+        // A deeply submerged start still needs a corridor to the shore.
+        // Connect to its water polygon with a checked swimming segment below,
+        // instead of letting the core replace the whole route with a shortcut.
+        gen.SetUseWaterShortcut(false);
+        gen.SetTravelSpeeds(bot->GetSpeed(MOVE_RUN), avoidLiquids ? 0.01f : bot->GetSpeed(MOVE_SWIM));
+        uint32 const queryStart = getMSTime();
+        bool const calculated = gen.CalculatePath(to.x, to.y, to.z, false, false, false, &from);
+        type = gen.GetPathType();
+        lastType = type;
+        reason = gen.GetPathFailureReason();
+        if (std::string(reason) == "unsafe-surface-normalization" || std::string(reason) == "smoothing-loop")
+            avoidLiquids = true;
+        // No amount of waypoint searching can repair a missing map or query.
+        unavailable = !gen.HasNavigationData() || (type & PATHFIND_NOT_USING_PATH);
+        points = gen.GetPath();
+        diagnostics.endOffset = points.empty() ? -1.0f : (points.back() - to).length();
+        RecordObstruction(stage, points);
+        RecordStartBridge(from, type, points);
+        LogQuery(from, to, calculated, type, gen, points, queryStart);
+        return calculated && (type & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE | PATHFIND_SHORT))
+            && !(type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH))
+            && (!(type & PATHFIND_FARFROMPOLY_START) || startBridge);
+    }
+
+    bool ValidateQueryPoints(G3D::Vector3 const& from, G3D::Vector3 const& to, bool completeOnly,
+        char const* stage, PathType type, Movement::PointsArray& points)
+    {
         if (points.size() < 2 || std::any_of(points.begin(), points.end(), [](G3D::Vector3 const& point)
             { return !Trinity::IsValidMapCoord(point.x, point.y, point.z); }))
         {
             reason = "invalid-or-empty-path";
-            return {};
+            return false;
         }
         if ((points.front() - from).length() > 0.1f && !startBridge)
         {
-            if (!ValidateGroundConnection(from, points.front()))
+            if (!owner.ValidateGroundConnection(from, points.front()))
             {
                 if (!diagnostics.mismatchAttempt)
                 {
@@ -1303,7 +1313,7 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
                     diagnostics.mismatchStart = points.front();
                 }
                 reason = "path-start-mismatch";
-                return {};
+                return false;
             }
             points.insert(points.begin(), from);
         }
@@ -1312,7 +1322,7 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
         if ((points.back() - from).length() <= 0.01f)
         {
             reason = "path-no-progress";
-            return {};
+            return false;
         }
         bool const bridgedComplete = startBridge && !(type & PATHFIND_FARFROMPOLY_END)
             && IsNavigationEndpointReached(points.back(), to);
@@ -1322,304 +1332,417 @@ Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float 
         {
             if (std::string(reason) == "none")
                 reason = "destination-not-reached";
-            return {};
+            return false;
         }
+        return true;
+    }
+
+    Movement::PointsArray Query(G3D::Vector3 const& from, G3D::Vector3 const& to, bool completeOnly,
+        char const* stage)
+    {
+        if (attempts >= limit)
+            return {};
+        ++attempts;
+        PathType type = PATHFIND_BLANK;
+        Movement::PointsArray points;
+        if (!QueryPath(from, to, stage, type, points))
+            return {};
+        if (!ValidateQueryPoints(from, to, completeOnly, stage, type, points))
+            return {};
         return points;
-    };
-
-    Movement::PointsArray partial = query(start, destination, false, "primary");
-    diagnostics.primaryReason = !partial.empty() && !IsNavigationEndpointReached(partial.back(), destination)
-        && std::string(reason) == "none" ? "destination-not-reached" : reason;
-    diagnostics.primaryType = lastType;
-    if (partial.empty() && avoidLiquids && attempts < limit)
-        partial = query(start, destination, false, "land-retry");
-    uint32 const primaryType = lastType;
-    bool const primaryStartBridge = startBridge;
-    if (!partial.empty() && !IsNavigationEndpointReached(partial.back(), destination) && std::string(reason) == "none")
-        reason = "destination-not-reached";
-    char const* const primaryReason = reason;
-    bool const primaryComplete = !partial.empty() && !(primaryType & (PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
-        && (!(primaryType & PATHFIND_INCOMPLETE) || primaryStartBridge)
-        && IsNavigationEndpointReached(partial.back(), destination);
-    if (!recoveryAttempt && primaryComplete)
-    {
-        detour.continuation.clear();
-        return partial;
-    }
-    if (!recoveryAttempt && !partial.empty() && (primaryType & PATHFIND_SHORT))
-    {
-        retainReplanOverlap(partial);
-        rememberContinuation(partial);
-        logResult("partial-route", primaryReason, primaryType, false);
-        return partial;
     }
 
-    // A validated partial spline can finish beside an overlapping or isolated
-    // navmesh layer. If the next query cannot safely connect its actual start
-    // to Detour's projected start, walk backwards over the remembered spline
-    // and retry from an earlier point. This is not a direct fallback: every
-    // retreat segment came from the preceding validated route and is checked
-    // again, while every forward continuation is a normal bounded mmap query.
-    if (!recoveryAttempt && partial.empty() && std::string(primaryReason) == "path-start-mismatch"
-        && detour.continuation.size() >= 2 && (detour.continuation.back() - start).length() <= 1.5f)
+    std::optional<Movement::PointsArray> TryContinuationCandidate(Movement::PointsArray& retreat,
+        char const* primaryReason, uint32 primaryType)
     {
+        Movement::PointsArray continuation = Query(retreat.back(), destination, false, "continuation");
+        if (continuation.empty())
+            return std::nullopt;
+        bool const continuationComplete = !(lastType & (PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
+            && (!(lastType & PATHFIND_INCOMPLETE) || startBridge)
+            && IsNavigationEndpointReached(continuation.back(), destination);
+        if (!continuationComplete && !(lastType & PATHFIND_SHORT))
+        {
+            if (std::string(reason) == "none")
+                reason = "continuation-destination-not-reached";
+            return std::nullopt;
+        }
+        if ((retreat.back() - continuation.front()).length() > 0.1f)
+        {
+            reason = "discontinuous-continuation";
+            return std::nullopt;
+        }
+        retreat.insert(retreat.end(), continuation.begin() + 1, continuation.end());
+        bool const partialContinuation = !continuationComplete;
+        bool const truncated = retreat.size() > MAX_POINT_PATH_LENGTH;
+        if (truncated)
+            retreat.resize(MAX_POINT_PATH_LENGTH);
+        if (truncated || partialContinuation)
+            RetainReplanOverlap(retreat);
+        if (truncated || partialContinuation)
+            RememberContinuation(retreat);
+        else
+            detour->continuation.clear();
+        LogResult(partialContinuation ? "partial-continuation-retreat-route"
+            : "continuation-retreat-route", primaryReason, primaryType, false);
+        return retreat;
+    }
+
+    std::optional<Movement::PointsArray> TryContinuationRetreat(Movement::PointsArray const& partial,
+        char const* primaryReason, uint32 primaryType)
+    {
+        // A validated partial spline can finish beside an overlapping or isolated
+        // navmesh layer. If the next query cannot safely connect its actual start
+        // to Detour's projected start, walk backwards over the remembered spline
+        // and retry from an earlier point. This is not a direct fallback: every
+        // retreat segment came from the preceding validated route and is checked
+        // again, while every forward continuation is a normal bounded mmap query.
+        if (recoveryAttempt || !partial.empty() || std::string(primaryReason) != "path-start-mismatch"
+            || detour->continuation.size() < 2 || (detour->continuation.back() - start).length() > 1.5f)
+            return std::nullopt;
+
         Movement::PointsArray retreat{start};
         float retreatDistance = 0.0f;
-        for (size_t index = detour.continuation.size() - 1; index > 0 && attempts < limit; --index)
+        for (size_t index = detour->continuation.size() - 1; index > 0 && attempts < limit; --index)
         {
-            G3D::Vector3 const& candidate = detour.continuation[index - 1];
+            G3D::Vector3 const& candidate = detour->continuation[index - 1];
             float const step = (retreat.back() - candidate).length();
             if (step <= 0.01f)
                 continue;
-            if (!ValidateGroundConnection(retreat.back(), candidate))
+            if (!owner.ValidateGroundConnection(retreat.back(), candidate))
                 break;
             retreat.push_back(candidate);
             retreatDistance += step;
             if (retreatDistance < 4.0f)
                 continue;
-
-            Movement::PointsArray continuation = query(candidate, destination, false, "continuation");
-            if (continuation.empty())
-                continue;
-            bool const continuationComplete = !(lastType & (PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
-                && (!(lastType & PATHFIND_INCOMPLETE) || startBridge)
-                && IsNavigationEndpointReached(continuation.back(), destination);
-            if (!continuationComplete && !(lastType & PATHFIND_SHORT))
-            {
-                if (std::string(reason) == "none")
-                    reason = "continuation-destination-not-reached";
-                continue;
-            }
-            if ((retreat.back() - continuation.front()).length() > 0.1f)
-            {
-                reason = "discontinuous-continuation";
-                continue;
-            }
-
-            retreat.insert(retreat.end(), continuation.begin() + 1, continuation.end());
-            bool const partialContinuation = !continuationComplete;
-            bool const truncated = retreat.size() > MAX_POINT_PATH_LENGTH;
-            if (truncated)
-                retreat.resize(MAX_POINT_PATH_LENGTH);
-            if (truncated || partialContinuation)
-                retainReplanOverlap(retreat);
-            if (truncated || partialContinuation)
-                rememberContinuation(retreat);
-            else
-                detour.continuation.clear();
-            logResult(partialContinuation ? "partial-continuation-retreat-route"
-                : "continuation-retreat-route", primaryReason, primaryType, false);
-            return retreat;
+            if (auto continuation = TryContinuationCandidate(retreat, primaryReason, primaryType))
+                return continuation;
         }
+        return std::nullopt;
     }
 
-    // Detour already searches connected polygons. These are distinct two-leg
-    // searches, useful for local mesh/smoothing failures or query-node limits,
-    // not repeated calls with identical start/end coordinates.
-    // A blocked segment can be far ahead of the starting point. Place the
-    // alternatives beside that obstruction, not beside the already safe start.
-    bool const aroundObstruction = hasObstruction;
-    G3D::Vector3 const origin = aroundObstruction ? obstruction : start;
-    Movement::PointsArray bypass;
-    float bypassRemaining = distance + 16.0f;
-    float dx = x - origin.x;
-    float dy = y - origin.y;
-    float horizontal = std::sqrt(dx * dx + dy * dy);
-    if (aroundObstruction && horizontal <= 0.1f)
+    std::optional<G3D::Vector3> BuildAlternativeWaypoint(uint32 candidate, float horizontal, float dx, float dy)
     {
-        // The last blocked segment may end at the destination itself. Keep
-        // the detour centred on the obstacle, using the approach direction
-        // when obstacle-to-goal cannot define a stable horizontal direction.
-        dx = x - start.x;
-        dy = y - start.y;
-        horizontal = std::sqrt(dx * dx + dy * dy);
+        // Planning can fail before a movement generator is launched, so
+        // the running-spline recovery counter cannot advance this search.
+        // Rotate bounded lateral candidates across those failed calls too.
+        uint32 const variant = recoveryAttempt ? candidate + recoveryAttempt * limit
+            : (candidate + detour->nextVariant) % 32;
+        uint32 const lateralVariant = recoveryAttempt ? variant : variant % 16;
+        float forward = aroundObstruction ? -2.0f : std::min(horizontal * 0.5f, 16.0f);
+        float side = (lateralVariant % 2 ? -1.0f : 1.0f) * (8.0f + 8.0f * (lateralVariant / 2));
+        if (aroundObstruction && !recoveryAttempt)
+        {
+            // A shallow pool or concave bank can require leaving in the
+            // opposite direction first. Lateral-only candidates cannot
+            // find that exit, regardless of how far sideways they search.
+            static constexpr float forwardFactors[] = {0, 0, -0.707107f, -0.707107f, 0.707107f, 0.707107f, -1, 1};
+            static constexpr float sideFactors[] = {1, -1, 0.707107f, -0.707107f, 0.707107f, -0.707107f, 0, 0};
+            // Try both sides at increasing radii before changing direction.
+            // Spending every query on the 8 m ring repeatedly crosses long
+            // fences, even when a wider two-leg corridor is unobstructed.
+            uint32 const direction = (variant / 8) * 2 + variant % 2;
+            float const radius = 8.0f * float(1u << ((variant % 8) / 2));
+            forward += forwardFactors[direction] * radius;
+            side = sideFactors[direction] * radius;
+        }
+        float const wx = origin.x + (dx * forward - dy * side) / horizontal;
+        float const wy = origin.y + (dy * forward + dx * side) / horizontal;
+        // GetMapHeight already raises the ray by Z_OFFSET_FIND_HEIGHT.
+        // Raising the short obstruction probe again can miss a VMAP floor
+        // and choose unreachable terrain underneath it (e.g. Townhall).
+        float wz = bot->GetMapHeight(wx, wy, origin.z + (aroundObstruction ? 0.0f : 8.0f),
+            true, aroundObstruction ? 4.0f : 50.0f);
+        if (bot->CanSwim())
+        {
+            LiquidData liquid{};
+            if (bot->GetMap()->GetLiquidStatus(bot->GetPhaseMask(), wx, wy, wz,
+                MAP_ALL_LIQUIDS, &liquid, bot->GetCollisionHeight()) != LIQUID_MAP_NO_WATER
+                && std::isfinite(liquid.level) && liquid.level > liquid.depth_level)
+            {
+                // Detour's liquid corridor is at the water plane. Asking
+                // for the river bottom marks a valid bypass FARFROMPOLY_END.
+                // The path normalizer supplies the swimmer's feet height.
+                wz = std::max(wz, liquid.level);
+            }
+        }
+        if (wz == INVALID_HEIGHT || !Trinity::IsValidMapCoord(wx, wy, wz) || std::fabs(wz - origin.z) > 8.0f)
+            return std::nullopt;
+        return G3D::Vector3(wx, wy, wz);
     }
-    if (!unavailable && horizontal > 0.1f && !bot->GetTransport())
+
+    std::optional<Movement::PointsArray> TryAlternativeCandidate(G3D::Vector3 const& waypoint,
+        char const* primaryReason, uint32 primaryType)
     {
+        Movement::PointsArray first = Query(start, waypoint, false, "alternative-first");
+        if (first.empty())
+            return std::nullopt;
+        if (aroundObstruction && (lastType & PATHFIND_SHORT))
+        {
+            // A long, collision-free leg toward the bypass may itself
+            // fill the point buffer. Replan from its validated endpoint.
+            RetainReplanOverlap(first);
+            RememberContinuation(first);
+            LogResult("partial-alternative-route", reason, lastType, false);
+            return first;
+        }
+        // A waypoint selected from ground height can be below the water
+        // surface corridor. Accept that vertical adjustment only inside
+        // a continuous, unobstructed liquid volume at the same XY.
+        bool const reachedWaypoint = IsNavigationEndpointReached(first.back(), waypoint)
+            || (std::hypot(first.back().x - waypoint.x, first.back().y - waypoint.y) <= 1.0f
+                && owner.ValidateWaterConnection(waypoint, first.back()));
+        if ((lastType & (PATHFIND_INCOMPLETE | PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
+            || !reachedWaypoint)
+        {
+            if (std::string(reason) == "none")
+                reason = "waypoint-not-reached";
+            return std::nullopt;
+        }
+        // Several separate obstacles may lie on the remaining corridor.
+        // Retain a fully validated bypass leg while looking for a complete
+        // alternative. It must end clear of the original obstruction and
+        // away from recent origins. A bounded retreat is necessary when
+        // the first part of a real obstacle bypass leads away from the goal.
+        float const remaining = (first.back() - destination).length();
+        if (aroundObstruction && remaining < bypassRemaining && detour->origins.size() < 16
+            && (first.back() - origin).length() >= 4.0f && (first.back() - start).length() >= 4.0f
+            && std::none_of(detour->origins.begin(), detour->origins.end(), [&](G3D::Vector3 const& previous)
+                { return (first.back() - previous).length() < 4.0f; }))
+        {
+            bypass = first;
+            bypassRemaining = remaining;
+        }
+        // A complete alternative needs a second query. If failed first
+        // legs used the budget unevenly, do not discard the final allowed
+        // first-leg query; a validated obstruction bypass can still move.
+        if (attempts >= limit)
+        {
+            reason = "query-budget-exhausted";
+            return std::nullopt;
+        }
+        return TryAlternativeSecondLeg(first, primaryReason, primaryType);
+    }
+
+    std::optional<Movement::PointsArray> TryAlternativeSecondLeg(Movement::PointsArray& first,
+        char const* primaryReason, uint32 primaryType)
+    {
+        // Use the first route's actual endpoint, not a theoretical waypoint.
+        Movement::PointsArray second = Query(first.back(), destination, false, "alternative-second");
+        if (second.empty())
+            return std::nullopt;
+        bool const secondComplete = !(lastType & (PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
+            && (!(lastType & PATHFIND_INCOMPLETE) || startBridge)
+            && IsNavigationEndpointReached(second.back(), destination);
+        // Only an explicitly bounded, validated prefix is a usable
+        // truncated second leg; a mesh-hole corridor is not a detour.
+        if (!secondComplete && !(lastType & PATHFIND_SHORT))
+        {
+            if (std::string(reason) == "none")
+                reason = "alternative-destination-not-reached";
+            return std::nullopt;
+        }
+        if ((first.back() - second.front()).length() > 0.1f)
+        {
+            reason = "discontinuous-alternative";
+            return std::nullopt;
+        }
+        first.insert(first.end(), second.begin() + 1, second.end());
+        bool const partialSecond = !secondComplete;
+        if (first.size() > MAX_POINT_PATH_LENGTH || partialSecond)
+        {
+            // Both legs are validated. Execute their bounded prefix and
+            // replan from its endpoint, as for a normal partial corridor.
+            // Never replace the omitted tail with a straight segment.
+            if (first.size() > MAX_POINT_PATH_LENGTH)
+                first.resize(MAX_POINT_PATH_LENGTH);
+            RetainReplanOverlap(first);
+            RememberContinuation(first);
+            LogResult("partial-alternative-route", partialSecond ? reason : "path-point-limit", primaryType, false);
+            return first;
+        }
+        detour->continuation.clear();
+        LogResult("alternative-route", primaryReason, primaryType, false);
+        return first;
+    }
+
+    std::optional<Movement::PointsArray> TryAlternativeRoutes(char const* primaryReason, uint32 primaryType)
+    {
+        // Detour already searches connected polygons. These are distinct two-leg
+        // searches, useful for local mesh/smoothing failures or query-node limits,
+        // not repeated calls with identical start/end coordinates.
+        // A blocked segment can be far ahead of the starting point. Place the
+        // alternatives beside that obstruction, not beside the already safe start.
+        aroundObstruction = hasObstruction;
+        origin = aroundObstruction ? obstruction : start;
+        bypass.clear();
+        bypassRemaining = distance + 16.0f;
+        float dx = x - origin.x;
+        float dy = y - origin.y;
+        float horizontal = std::sqrt(dx * dx + dy * dy);
+        if (aroundObstruction && horizontal <= 0.1f)
+        {
+            // The last blocked segment may end at the destination itself. Keep
+            // the detour centred on the obstacle, using the approach direction
+            // when obstacle-to-goal cannot define a stable horizontal direction.
+            dx = x - start.x;
+            dy = y - start.y;
+            horizontal = std::sqrt(dx * dx + dy * dy);
+        }
+        if (unavailable || horizontal <= 0.1f || bot->GetTransport())
+            return std::nullopt;
         // Height-invalid candidates do not spend a path query. Inspect at most
         // the finite obstruction ring, while keeping the expensive query budget.
         uint32 const candidateLimit = aroundObstruction && !recoveryAttempt ? 32 : limit;
         for (uint32 candidate = 0; candidate < candidateLimit && attempts < limit; ++candidate)
         {
-            // Planning can fail before a movement generator is launched, so
-            // the running-spline recovery counter cannot advance this search.
-            // Rotate bounded lateral candidates across those failed calls too.
-            uint32 const variant = recoveryAttempt ? candidate + recoveryAttempt * limit
-                : (candidate + detour.nextVariant) % 32;
-            uint32 const lateralVariant = recoveryAttempt ? variant : variant % 16;
-            float forward = aroundObstruction ? -2.0f : std::min(horizontal * 0.5f, 16.0f);
-            float side = (lateralVariant % 2 ? -1.0f : 1.0f) * (8.0f + 8.0f * (lateralVariant / 2));
-            if (aroundObstruction && !recoveryAttempt)
-            {
-                // A shallow pool or concave bank can require leaving in the
-                // opposite direction first. Lateral-only candidates cannot
-                // find that exit, regardless of how far sideways they search.
-                static constexpr float forwardFactors[] = {0, 0, -0.707107f, -0.707107f, 0.707107f, 0.707107f, -1, 1};
-                static constexpr float sideFactors[] = {1, -1, 0.707107f, -0.707107f, 0.707107f, -0.707107f, 0, 0};
-                // Try both sides at increasing radii before changing direction.
-                // Spending every query on the 8 m ring repeatedly crosses long
-                // fences, even when a wider two-leg corridor is unobstructed.
-                uint32 const direction = (variant / 8) * 2 + variant % 2;
-                float const radius = 8.0f * float(1u << ((variant % 8) / 2));
-                forward += forwardFactors[direction] * radius;
-                side = sideFactors[direction] * radius;
-            }
-            float const wx = origin.x + (dx * forward - dy * side) / horizontal;
-            float const wy = origin.y + (dy * forward + dx * side) / horizontal;
-            // GetMapHeight already raises the ray by Z_OFFSET_FIND_HEIGHT.
-            // Raising the short obstruction probe again can miss a VMAP floor
-            // and choose unreachable terrain underneath it (e.g. Townhall).
-            float wz = bot->GetMapHeight(wx, wy, origin.z + (aroundObstruction ? 0.0f : 8.0f),
-                true, aroundObstruction ? 4.0f : 50.0f);
-            if (bot->CanSwim())
-            {
-                LiquidData liquid{};
-                if (bot->GetMap()->GetLiquidStatus(bot->GetPhaseMask(), wx, wy, wz,
-                    MAP_ALL_LIQUIDS, &liquid, bot->GetCollisionHeight()) != LIQUID_MAP_NO_WATER
-                    && std::isfinite(liquid.level) && liquid.level > liquid.depth_level)
-                {
-                    // Detour's liquid corridor is at the water plane. Asking
-                    // for the river bottom marks a valid bypass FARFROMPOLY_END.
-                    // The path normalizer supplies the swimmer's feet height.
-                    wz = std::max(wz, liquid.level);
-                }
-            }
-            if (wz == INVALID_HEIGHT || !Trinity::IsValidMapCoord(wx, wy, wz) || std::fabs(wz - origin.z) > 8.0f)
+            std::optional<G3D::Vector3> waypoint = BuildAlternativeWaypoint(candidate, horizontal, dx, dy);
+            if (!waypoint)
                 continue;
-            Movement::PointsArray first = query(start, {wx, wy, wz}, false, "alternative-first");
-            if (first.empty())
-                continue;
-            if (aroundObstruction && (lastType & PATHFIND_SHORT))
-            {
-                // A long, collision-free leg toward the bypass may itself
-                // fill the point buffer. Replan from its validated endpoint.
-                retainReplanOverlap(first);
-                rememberContinuation(first);
-                logResult("partial-alternative-route", reason, lastType, false);
-                return first;
-            }
-            G3D::Vector3 const waypoint(wx, wy, wz);
-            // A waypoint selected from ground height can be below the water
-            // surface corridor. Accept that vertical adjustment only inside
-            // a continuous, unobstructed liquid volume at the same XY.
-            bool const reachedWaypoint = IsNavigationEndpointReached(first.back(), waypoint)
-                || (std::hypot(first.back().x - wx, first.back().y - wy) <= 1.0f
-                    && ValidateWaterConnection(waypoint, first.back()));
-            if ((lastType & (PATHFIND_INCOMPLETE | PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
-                || !reachedWaypoint)
-            {
-                if (std::string(reason) == "none")
-                    reason = "waypoint-not-reached";
-                continue;
-            }
-            // Several separate obstacles may lie on the remaining corridor.
-            // Retain a fully validated bypass leg while looking for a complete
-            // alternative. It must end clear of the original obstruction and
-            // away from recent origins. A bounded retreat is necessary when
-            // the first part of a real obstacle bypass leads away from the goal.
-            float const remaining = (first.back() - destination).length();
-            if (aroundObstruction && remaining < bypassRemaining && detour.origins.size() < 16
-                && (first.back() - origin).length() >= 4.0f && (first.back() - start).length() >= 4.0f
-                && std::none_of(detour.origins.begin(), detour.origins.end(), [&](G3D::Vector3 const& previous)
-                    { return (first.back() - previous).length() < 4.0f; }))
-            {
-                bypass = first;
-                bypassRemaining = remaining;
-            }
-            // A complete alternative needs a second query. If failed first
-            // legs used the budget unevenly, do not discard the final allowed
-            // first-leg query; a validated obstruction bypass can still move.
-            if (attempts >= limit)
-            {
-                reason = "query-budget-exhausted";
-                continue;
-            }
-            // Use the first route's actual endpoint, not a theoretical waypoint.
-            Movement::PointsArray second = query(first.back(), destination, false, "alternative-second");
-            if (second.empty())
-                continue;
-            bool const secondComplete = !(lastType & (PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
-                && (!(lastType & PATHFIND_INCOMPLETE) || startBridge)
-                && IsNavigationEndpointReached(second.back(), destination);
-            // Only an explicitly bounded, validated prefix is a usable
-            // truncated second leg; a mesh-hole corridor is not a detour.
-            if (!secondComplete && !(lastType & PATHFIND_SHORT))
-            {
-                if (std::string(reason) == "none")
-                    reason = "alternative-destination-not-reached";
-                continue;
-            }
-            if ((first.back() - second.front()).length() > 0.1f)
-            {
-                reason = "discontinuous-alternative";
-                continue;
-            }
-            first.insert(first.end(), second.begin() + 1, second.end());
-            bool const partialSecond = !secondComplete;
-            if (first.size() > MAX_POINT_PATH_LENGTH || partialSecond)
-            {
-                // Both legs are validated. Execute their bounded prefix and
-                // replan from its endpoint, as for a normal partial corridor.
-                // Never replace the omitted tail with a straight segment.
-                if (first.size() > MAX_POINT_PATH_LENGTH)
-                    first.resize(MAX_POINT_PATH_LENGTH);
-                retainReplanOverlap(first);
-                rememberContinuation(first);
-                logResult("partial-alternative-route", partialSecond ? reason : "path-point-limit", primaryType, false);
-                return first;
-            }
-            detour.continuation.clear();
-            logResult("alternative-route", primaryReason, primaryType, false);
-            return first;
+            if (auto route = TryAlternativeCandidate(*waypoint, primaryReason, primaryType))
+                return route;
         }
+        return std::nullopt;
     }
-    if (!bypass.empty())
+
+    bool TryDirectFallback(Movement::PointsArray& result)
     {
-        detour.origins.push_back(start);
-        detour.updatedAt = now;
-        detour.nextVariant = 0;
-        rememberContinuation(bypass);
-        logResult("partial-alternative-route", "validated-obstacle-bypass", primaryType, false);
-        return bypass;
+        // A final no-navigation fallback remains available, but only as a short,
+        // collision-checked step. Re-running normal route selection from the new
+        // position is safer than a long spline that can cross terrain or geometry.
+        G3D::Vector3 fallback = destination;
+        constexpr float DirectFallbackStep = 8.0f;
+        if (distance > DirectFallbackStep)
+            fallback = start + (destination - start) * (DirectFallbackStep / distance);
+        float fallbackX = fallback.x;
+        float fallbackY = fallback.y;
+        float fallbackZ = fallback.z;
+        // The collision-only helper can accept a short segment that changes to an
+        // overlapping navmesh layer through an unwalkable slope. Keep the native
+        // collision checks and also require the core's ordinary climb validation.
+        if (!bot->GetMap()->CanReachPositionAndGetValidCoords(bot, start.x, start.y, start.z,
+            fallbackX, fallbackY, fallbackZ, true, true)
+            || (G3D::Vector3(fallbackX, fallbackY, fallbackZ) - start).length() <= 0.01f)
+            return false;
+        result = {start, G3D::Vector3(fallbackX, fallbackY, fallbackZ)};
+        return true;
     }
-    detour.nextVariant = (detour.nextVariant + 2) % 32;
-    detour.updatedAt = now;
-    if (!recoveryAttempt && !partial.empty() && (partial.back() - destination).length() + 0.1f < distance)
+
+    Movement::PointsArray Finish(Movement::PointsArray const& partial, char const* primaryReason, uint32 primaryType)
     {
-        rememberContinuation(partial);
-        logResult("partial-route", primaryReason, primaryType, true);
-        return partial;
+        if (!bypass.empty())
+        {
+            detour->origins.push_back(start);
+            detour->updatedAt = now;
+            detour->nextVariant = 0;
+            RememberContinuation(bypass);
+            LogResult("partial-alternative-route", "validated-obstacle-bypass", primaryType, false);
+            return bypass;
+        }
+        detour->nextVariant = (detour->nextVariant + 2) % 32;
+        detour->updatedAt = now;
+        if (!recoveryAttempt && !partial.empty() && (partial.back() - destination).length() + 0.1f < distance)
+        {
+            RememberContinuation(partial);
+            LogResult("partial-route", primaryReason, primaryType, true);
+            return partial;
+        }
+        // Preserve callers' existing navigation-only safety contract (e.g. flee).
+        if (normalOnly || bot->GetTransport())
+        {
+            LogResult("rejected", reason, lastType, true);
+            return {};
+        }
+        usingNavigation = false;
+        Movement::PointsArray fallback;
+        if (!TryDirectFallback(fallback))
+        {
+            usingNavigation = true;
+            LogResult("rejected", "unsafe-direct-fallback", primaryType, true);
+            return {};
+        }
+        LogResult("fallback-direct", primaryReason, primaryType, true);
+        return fallback;
     }
-    // Preserve callers' existing navigation-only safety contract (e.g. flee).
-    if (normalOnly || bot->GetTransport())
-    {
-        logResult("rejected", reason, lastType, true);
-        return {};
-    }
-    usingNavigation = false;
-    // A final no-navigation fallback remains available, but only as a short,
-    // collision-checked step. Re-running normal route selection from the new
-    // position is safer than a long spline that can cross terrain or geometry.
-    G3D::Vector3 fallback = destination;
-    constexpr float DirectFallbackStep = 8.0f;
-    if (distance > DirectFallbackStep)
-        fallback = start + (destination - start) * (DirectFallbackStep / distance);
-    float fallbackX = fallback.x;
-    float fallbackY = fallback.y;
-    float fallbackZ = fallback.z;
-    // The collision-only helper can accept a short segment that changes to an
-    // overlapping navmesh layer through an unwalkable slope. Keep the native
-    // collision checks and also require the core's ordinary climb validation.
-    if (!bot->GetMap()->CanReachPositionAndGetValidCoords(bot, start.x, start.y, start.z,
-        fallbackX, fallbackY, fallbackZ, true, true)
-        || (G3D::Vector3(fallbackX, fallbackY, fallbackZ) - start).length() <= 0.01f)
+
+    Movement::PointsArray Run()
     {
         usingNavigation = true;
-        logResult("rejected", "unsafe-direct-fallback", primaryType, true);
-        return {};
+        if (!Trinity::IsValidMapCoord(start.x, start.y, start.z) || !Trinity::IsValidMapCoord(x, y, z))
+        {
+            owner.LogNavigationResult("rejected", "invalid-coordinates", 0, 0, x, y, z, true);
+            return {};
+        }
+        distance = (destination - start).length();
+        if (distance <= 0.01f)
+        {
+            // Empty here means there is no displacement, not a failed navmesh query.
+            // Keep callers' existing failure result and expose this distinction.
+            ActionExecutionTrace::Fail("path/no-distance");
+            if (ActionExecutionTrace::Enabled())
+                owner.LogNavigationResult("rejected", "no-distance", PATHFIND_BLANK, 0, x, y, z, false);
+            return {};
+        }
+
+        // Nearby underwater gameplay is three-dimensional. A verified swim inside
+        // the liquid volume need not climb to the surface just to reach its target.
+        if (!recoveryAttempt && bot->IsUnderWater() && (bot->GetMap()->GetLiquidStatus(bot->GetPhaseMask(), x, y, z,
+            MAP_ALL_LIQUIDS, nullptr, bot->GetCollisionHeight()) & LIQUID_MAP_UNDER_WATER)
+            && owner.ValidateWaterConnection(start, destination))
+            return {start, destination};
+
+        limit = std::clamp<uint32>(sPlayerbotAIConfig->navigationMaxAttempts, 1, 10);
+        now = getMSTime();
+        if (detour->mapId != bot->GetMapId() || detour->instanceId != bot->GetInstanceId()
+            || (detour->goal - destination).length() > 10.0f || getMSTimeDiff(detour->updatedAt, now) > 60000)
+        {
+            *detour = {};
+            detour->mapId = bot->GetMapId();
+            detour->instanceId = bot->GetInstanceId();
+            detour->goal = destination;
+        }
+
+        Movement::PointsArray partial = Query(start, destination, false, "primary");
+        diagnostics.primaryReason = !partial.empty() && !IsNavigationEndpointReached(partial.back(), destination)
+            && std::string(reason) == "none" ? "destination-not-reached" : reason;
+        diagnostics.primaryType = lastType;
+        if (partial.empty() && avoidLiquids && attempts < limit)
+            partial = Query(start, destination, false, "land-retry");
+        uint32 const primaryType = lastType;
+        bool const primaryStartBridge = startBridge;
+        if (!partial.empty() && !IsNavigationEndpointReached(partial.back(), destination) && std::string(reason) == "none")
+            reason = "destination-not-reached";
+        char const* const primaryReason = reason;
+        bool const primaryComplete = !partial.empty() && !(primaryType & (PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END))
+            && (!(primaryType & PATHFIND_INCOMPLETE) || primaryStartBridge)
+            && IsNavigationEndpointReached(partial.back(), destination);
+        if (!recoveryAttempt && primaryComplete)
+        {
+            detour->continuation.clear();
+            return partial;
+        }
+        if (!recoveryAttempt && !partial.empty() && (primaryType & PATHFIND_SHORT))
+        {
+            RetainReplanOverlap(partial);
+            RememberContinuation(partial);
+            LogResult("partial-route", primaryReason, primaryType, false);
+            return partial;
+        }
+
+        if (auto continuationRetreat = TryContinuationRetreat(partial, primaryReason, primaryType))
+            return *continuationRetreat;
+        if (auto alternativeRoute = TryAlternativeRoutes(primaryReason, primaryType))
+            return *alternativeRoute;
+        return Finish(partial, primaryReason, primaryType);
     }
-    logResult("fallback-direct", primaryReason, primaryType, true);
-    return {start, {fallbackX, fallbackY, fallbackZ}};
+};
+
+Movement::PointsArray MovementAction::SearchForBestPath(float x, float y, float z, bool& usingNavigation, bool normalOnly, uint32 recoveryAttempt,
+    G3D::Vector3 const* startPosition)
+{
+    NavigationDetourState& detour = AI_VALUE(LastMovement&, "last movement").navigationDetour;
+    NavigationPathSearch search(*this, x, y, z, usingNavigation, normalOnly, recoveryAttempt, startPosition, detour);
+    return search.Run();
 }
 
 namespace
