@@ -1149,7 +1149,8 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
                 disabled,   /* TeamDisabled */
                 mapid,      /* MapId */
                 minPlayer,  /* MinPlayer */
-                maxPlayer   /* MaxPlayer */
+                maxPlayer,  /* MaxPlayer */
+                {}          /* Spots */
             };
 
             _farm_cache_data.emplace_back(std::move(new_zone));
@@ -1165,14 +1166,11 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
             Field* fields = results->Fetch();
 
             uint32 zoneid = fields[0].GetUInt32();
-            uint32 id = fields[1].GetUInt32();
             uint32 minLevel = fields[2].GetUInt32();
             uint32 maxLevel = fields[3].GetUInt32();
-            Team disabled = (Team)fields[4].GetUInt32();
             float x = fields[5].GetFloat();
             float y = fields[6].GetFloat();
             float z = fields[7].GetFloat();
-            uint32 radius = fields[8].GetUInt32();
 
             farm_spot new_spot
             {
@@ -1189,7 +1187,7 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
                 if (zone_data.zone_id == zoneid)
                 {
                     new_spot.map_id = zone_data.map_id;
-                    zone_data.spots.emplace_back(std::move(new_spot));
+                    zone_data.spots.emplace_back(new_spot);
                     break;
                 }
             }
@@ -1213,7 +1211,6 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
             float x = fields[5].GetFloat();
             float y = fields[6].GetFloat();
             float z = fields[7].GetFloat();
-            uint32 radius = fields[8].GetUInt32();
             uint32 map_id = UINT32_MAX;
 
             for (auto& zone_data : _farm_cache_data)
@@ -1244,7 +1241,7 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
                 z,          /* Z */
             };
 
-            _city_cache_data.emplace_back(std::move(new_city));
+            _city_cache_data.emplace_back(new_city);
             city_count++;
         } while (results->NextRow());
     }
@@ -1256,8 +1253,6 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
             Field* fields = results->Fetch();
 
             uint32 ZoneId = fields[0].GetUInt32();
-            uint32 PathId = fields[1].GetUInt32();
-            uint32 PointId = fields[2].GetUInt32();
             float x = fields[3].GetFloat();
             float y = fields[4].GetFloat();
             float z = fields[5].GetFloat();
@@ -1279,7 +1274,7 @@ void RandomPlayerbotMgr::PrepareTeleportCache()
                     new_path.map_id = zone_data.map_id;
                     new_path.min_level = zone_data.min_level;
                     new_path.max_level = zone_data.max_level;
-                    zone_data.spots.emplace_back(std::move(new_path));
+                    zone_data.spots.emplace_back(new_path);
                     break;
                 }
             }

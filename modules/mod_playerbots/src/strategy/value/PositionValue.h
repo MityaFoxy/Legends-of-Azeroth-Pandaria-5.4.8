@@ -15,9 +15,9 @@ class WorldPosition;
 class PositionInfo
 {
 public:
-    PositionInfo() : valueSet(false), x(0), y(0), z(0), mapId(0) {}
+    PositionInfo() : x(0), y(0), z(0), valueSet(false), mapId(0) {}
     PositionInfo(PositionInfo const& other)
-        : valueSet(other.valueSet), x(other.x), y(other.y), z(other.z), mapId(other.mapId)
+        : x(other.x), y(other.y), z(other.z), valueSet(other.valueSet), mapId(other.mapId)
     {
     }
 

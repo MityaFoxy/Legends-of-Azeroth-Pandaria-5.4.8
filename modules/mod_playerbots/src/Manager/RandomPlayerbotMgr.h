@@ -7,10 +7,10 @@ class CachedEvent
 {
 public:
     CachedEvent() : value(0), lastChangeTime(0), validIn(0), data("") {}
-    CachedEvent(const CachedEvent& other)
-        : value(other.value), lastChangeTime(other.lastChangeTime), validIn(other.validIn), data(other.data)
-    {
-    }
+    CachedEvent(CachedEvent const&) = default;
+    CachedEvent(CachedEvent&&) noexcept = default;
+    CachedEvent& operator=(CachedEvent const&) = default;
+    CachedEvent& operator=(CachedEvent&&) noexcept = default;
     CachedEvent(uint32 value, uint32 lastChangeTime, uint32 validIn, std::string const data = "")
         : value(value), lastChangeTime(lastChangeTime), validIn(validIn), data(data)
     {

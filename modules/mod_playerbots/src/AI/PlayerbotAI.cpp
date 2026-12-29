@@ -207,9 +207,8 @@ uint32 PlayerbotAI::GetReactDelay()
         return base;
 
     float multiplier = 1.0f;
-    bool inBG = bot->InBattleground() || bot->InArena();
 
-    /*if (inBG)
+    /*if (bot->InBattleground() || bot->InArena())
     {
         if (bot->IsInCombat() || _currentState == BOT_STATE_COMBAT)
         {
@@ -596,7 +595,7 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
         for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
         {
             Player* member = gref->GetSource();
-            if (!member || !member->IsInWorld() && member->GetMapId() != bot->GetMapId())
+            if (!member || !member->IsInWorld() || member->GetMapId() != bot->GetMapId())
             {
                 continue;
             }
@@ -1031,7 +1030,6 @@ void PlayerbotAI::DoNextAction(bool min)
         bot->GetMotionMaster()->MoveIdle();
 
         // Death Count to prevent skeleton piles
-        Player* master = GetMaster();  // warning here - whipowill
         if (!HasActivePlayerMaster() && !bot->InBattleground())
         {
             uint32 dCount = _aiObjectContext->GetValue<uint32>("death count")->Get();
@@ -2215,8 +2213,7 @@ bool PlayerbotAI::CanCastSpell(uint32 spellid, Unit* target, bool checkHasSpell,
 
     if (!itemTarget)
     {
-        bool positiveSpell = spellInfo->IsPositive();
-        // if (positiveSpell && bot->IsHostileTo(target))
+        // if (spellInfo->IsPositive() && bot->IsHostileTo(target))
         //     return false;
 
         // if (!positiveSpell && bot->IsFriendlyTo(target))
@@ -2331,16 +2328,6 @@ bool PlayerbotAI::CanCastSpell(uint32 spellid, GameObject* goTarget, uint8 effec
     int32 CastingTime = !spellInfo->IsChanneled() ? spellInfo->CalcCastTime(bot->GetLevel()) : spellInfo->GetDuration();
     if (CastingTime > 0 && bot->isMoving())
         return false;
-
-    bool damage = false;
-    for (int32 i = EFFECT_0; i <= EFFECT_2; i++)
-    {
-        if (spellInfo->Effects[i].Effect == SPELL_EFFECT_SCHOOL_DAMAGE)
-        {
-            damage = true;
-            break;
-        }
-    }
 
     if (sServerFacade->GetDistance2d(bot, goTarget) > sPlayerbotAIConfig->sightDistance)
         return false;
@@ -2618,8 +2605,6 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
         pet->ToggleAutocast(spellInfo, !autocast);
         return true;
     }
-
-    MotionMaster& mm = *bot->GetMotionMaster();
 
     if (bot->IsFlying() || bot->HasUnitState(UNIT_STATE_IN_FLIGHT))
         return false;
@@ -2950,7 +2935,7 @@ uint32 PlayerbotAI::GetMixedGearScore(Player* player, bool withBags, bool withBa
     }
     std::sort(topGearScore.begin(), topGearScore.end(), [&](const uint32 lhs, const uint32 rhs) { return lhs > rhs; });
     uint32 sum = 0;
-    for (int i = 0; i < std::min((uint32)topGearScore.size(), topN); i++)
+    for (size_t i = 0; i < std::min<size_t>(topGearScore.size(), topN); i++)
     {
         sum += topGearScore[i];
     }

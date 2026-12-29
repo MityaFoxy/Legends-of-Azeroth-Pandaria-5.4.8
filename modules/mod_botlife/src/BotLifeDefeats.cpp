@@ -94,7 +94,7 @@ public:
         {
             encounter = {};
             // Anchor at the first actual opponent, not the ranged bot or a fleeing corpse.
-            encounter.area = {bot->GetMapId(), bot->GetInstanceId(), bot->GetPhaseMask(), Position(*enemy)};
+            encounter.area = {bot->GetMapId(), bot->GetInstanceId(), bot->GetPhaseMask(), Position(*enemy), {}, 0, 0};
         }
         encounter.at = now;
         auto const key = Key(*enemy);

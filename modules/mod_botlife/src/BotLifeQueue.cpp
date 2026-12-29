@@ -118,7 +118,7 @@ bool BuildDungeonSet(Player const& bot, lfg::LfgDungeonSet& result)
         else if (dungeon->type == lfg::LFG_TYPE_DUNGEON || dungeon->type == lfg::LFG_TYPE_HEROIC)
         {
             // Same bounded level band as upstream: do not queue grey expansion dungeons.
-            if (dungeon->minlevel && level > dungeon->minlevel + 10)
+            if (dungeon->minlevel && level > uint32_t(dungeon->minlevel) + 10u)
                 continue;
             specificIds.push_back(id);
         }
@@ -146,8 +146,8 @@ bool BuildDungeonSet(Player const& bot, lfg::LfgDungeonSet& result)
         int const rGap = r ? std::abs(int(r->minlevel) - int(level)) : std::numeric_limits<int>::max();
         return std::make_tuple(lGap, left) < std::make_tuple(rGap, right);
     });
-    result.insert(specificIds.begin(), specificIds.begin() +
-        std::min<size_t>(specificIds.size(), DUNGEON_QUEUE_MAX_CANDIDATES));
+    size_t const count = std::min<size_t>(specificIds.size(), DUNGEON_QUEUE_MAX_CANDIDATES);
+    result.insert(specificIds.begin(), specificIds.begin() + static_cast<std::vector<uint32_t>::difference_type>(count));
     return true;
 }
 

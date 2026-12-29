@@ -49,8 +49,9 @@ bool FitsSlot(uint8 slot, uint32 type)
 
 bool Suitable(Player& bot, ItemTemplate const& p)
 {
-    if (p.Duration || p.Bonding == BIND_QUEST || p.RequiredLevel > bot.GetLevel() ||
-        p.RequiredLevel + 10 < bot.GetLevel() || p.ItemLevel > bot.GetLevel() * 3 / 2 + 10 ||
+    uint32_t const level = bot.GetLevel();
+    if (p.Duration || p.Bonding == BIND_QUEST || p.RequiredLevel > level ||
+        p.RequiredLevel + 10 < level || p.ItemLevel > level * 3 / 2 + 10 ||
         p.Quality < ITEM_QUALITY_UNCOMMON || p.Quality > ITEM_QUALITY_RARE ||
         sRandomItemMgr->IsTestItem(p.ItemId) || bot.CanUseItem(&p) != EQUIP_ERR_OK)
         return false;
