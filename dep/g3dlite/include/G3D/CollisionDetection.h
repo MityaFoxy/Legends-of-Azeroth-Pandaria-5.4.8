@@ -98,19 +98,19 @@ private:
        Default parameter if value passed to a function as reference is
        not to be calculated.  Must be explicitly supported by function.
     */
-    static Vector3 ignore;
+    static thread_local Vector3 ignore;
     
     /**
        Default parameter if value passed to a function as reference is
        not to be calculated.  Must be explicitly supported by function.
     */
-    static bool    ignoreBool;
+    static thread_local bool    ignoreBool;
 
     /**
        Default parameter if value passed to a function as reference is
        not to be calculated.  Must be explicitly supported by function.
     */
-    static Array<Vector3> ignoreArray;
+    static thread_local Array<Vector3> ignoreArray;
 
     // Static class!
     CollisionDetection() {}

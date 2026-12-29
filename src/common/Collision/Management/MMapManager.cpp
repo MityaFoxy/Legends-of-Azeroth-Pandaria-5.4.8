@@ -185,7 +185,7 @@ namespace MMAP
         if (dtStatusSucceed(mmap->navMesh->addTile(data, fileHeader.size, DT_TILE_FREE_DATA, 0, &tileRef)))
         {
             mmap->loadedTileRefs.insert(std::pair<uint32, dtTileRef>(packedGridPos, tileRef));
-            ++loadedTiles;
+            loadedTiles.fetch_add(1, std::memory_order_relaxed);
             TC_LOG_DEBUG("maps", "MMAP:loadMap: Loaded mmtile {}[{}, {}] into {}[{}, {}]", mapId, x, y, mapId, header->x, header->y);
             return true;
         }
@@ -233,7 +233,7 @@ namespace MMAP
         else
         {
             mmap->loadedTileRefs.erase(packedGridPos);
-            --loadedTiles;
+            loadedTiles.fetch_sub(1, std::memory_order_relaxed);
             TC_LOG_DEBUG("maps", "MMAP:unloadMap: Unloaded mmtile {}[{}, {}] from {}", mapId, x, y, mapId);
             return true;
         }
@@ -261,7 +261,7 @@ namespace MMAP
                 TC_LOG_ERROR("maps", "MMAP:unloadMap: Could not unload {}_{}_{}.mmtile from navmesh", mapId, x, y);
             else
             {
-                --loadedTiles;
+                loadedTiles.fetch_sub(1, std::memory_order_relaxed);
                 TC_LOG_DEBUG("maps", "MMAP:unloadMap: Unloaded mmtile {}[{}, {}] from {}", mapId, x, y, mapId);
             }
         }

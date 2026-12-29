@@ -20,6 +20,7 @@
 
 #include "Common.h"
 #include "UnitDefines.h"
+#include <atomic>
 
 namespace G3D
 {
@@ -52,22 +53,25 @@ namespace Movement
     class counter
     {
     public:
-        counter() { init(); }
+        counter() : m_counter(0) { }
 
-        void Increase()
+        void Increase() { NewId(); }
+
+        T NewId()
         {
-            if (m_counter == limit)
-                init();
-            else
-                ++m_counter;
+            T current = m_counter.load(std::memory_order_relaxed);
+            for (;;)
+            {
+                T next = current == limit ? T(0) : current + 1;
+                if (m_counter.compare_exchange_weak(current, next, std::memory_order_relaxed))
+                    return next;
+            }
         }
 
-        T NewId() { Increase(); return m_counter; }
-        T getCurrent() const { return m_counter; }
+        T getCurrent() const { return m_counter.load(std::memory_order_relaxed); }
 
     private:
-        void init() { m_counter = 0; }
-        T m_counter;
+        std::atomic<T> m_counter;
     };
 
     typedef counter<uint32, 0xFFFFFFFF> UInt32Counter;

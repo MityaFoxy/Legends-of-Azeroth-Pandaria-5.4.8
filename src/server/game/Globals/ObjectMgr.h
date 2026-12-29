@@ -1451,12 +1451,19 @@ class ObjectMgr
 
         CellObjectGuids const& GetCellObjectGuids(uint16 mapid, uint8 spawnMode, uint32 cell_id)
         {
-            return _mapObjectGuidsStore[MAKE_PAIR32(mapid, spawnMode)][cell_id];
+            static CellObjectGuids const empty;
+            auto mapItr = _mapObjectGuidsStore.find(MAKE_PAIR32(mapid, spawnMode));
+            if (mapItr == _mapObjectGuidsStore.end())
+                return empty;
+            auto cellItr = mapItr->second.find(cell_id);
+            return cellItr != mapItr->second.end() ? cellItr->second : empty;
         }
 
         CellObjectGuidsMap const& GetMapObjectGuids(uint16 mapid, uint8 spawnMode)
         {
-            return _mapObjectGuidsStore[MAKE_PAIR32(mapid, spawnMode)];
+            static CellObjectGuidsMap const empty;
+            auto itr = _mapObjectGuidsStore.find(MAKE_PAIR32(mapid, spawnMode));
+            return itr != _mapObjectGuidsStore.end() ? itr->second : empty;
         }
 
         /**

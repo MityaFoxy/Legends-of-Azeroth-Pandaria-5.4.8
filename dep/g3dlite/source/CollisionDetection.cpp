@@ -36,9 +36,9 @@
 
 namespace G3D {
 
-bool CollisionDetection::ignoreBool;
-Vector3    CollisionDetection::ignore;
-Array<Vector3> CollisionDetection::ignoreArray;
+thread_local bool CollisionDetection::ignoreBool;
+thread_local Vector3    CollisionDetection::ignore;
+thread_local Array<Vector3> CollisionDetection::ignoreArray;
 
 
 
