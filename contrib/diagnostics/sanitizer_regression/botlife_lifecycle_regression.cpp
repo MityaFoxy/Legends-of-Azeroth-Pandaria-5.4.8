@@ -432,8 +432,12 @@ int main()
         handoffBot.teleport = true;
         handoff.Observe(handoffAI);
         assert(handoff.IsActive() && !handoff.IsPaused() && probe.interrupts == 0);
+        handoffBot.inWorld = false;
+        handoff.Observe(handoffAI);
+        assert(handoff.IsActive() && probe.interrupts == 0);
         Tick(handoff, handoffAI, 100);
         assert(handoff.IsActive() && probe.interrupts == 0);
+        handoffBot.inWorld = true;
         handoffBot.teleport = false;
         handoffBot.instance = 7;
         handoff.Observe(handoffAI);

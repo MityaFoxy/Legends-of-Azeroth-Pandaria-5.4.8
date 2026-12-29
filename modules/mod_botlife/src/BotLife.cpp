@@ -78,6 +78,8 @@ bool ActivityContext::CheckLifecycle(PlayerbotAI& botAI)
     }
     if (!bot->IsInWorld() || bot->IsDuringRemoveFromWorld())
     {
+        if (_active && _executor && _executor->AllowsTeleportTransition() && bot->IsBeingTeleported())
+            return false;
         Stop(botAI, InterruptReason::OutOfWorld);
         return false;
     }
