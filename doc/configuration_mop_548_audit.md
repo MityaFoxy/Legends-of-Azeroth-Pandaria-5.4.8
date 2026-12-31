@@ -22,6 +22,17 @@ The regression `configuration_contract_regression.py` keeps these removed keys
 out of the distributed configuration and verifies the two restored switches and
 the active pet-balance replacements.
 
+## Second cleanup batch (2026-12-31)
+
+| Setting | Finding | Decision |
+| --- | --- | --- |
+| `StrictVersionCheck` | Consumed by `AuthSession::VerifyVersion`, but absent from `authserver.conf.dist`; the default `false` skips the build-proof check | Document the switch and ship the existing default `0` |
+| `TransferMail.Header`, `TransferMail.Text`, `TransferMail.Items` | Consumed by `Player::SendTransferMail`, but absent from `worldserver.conf.dist`; empty values disable the mail even when `TransferMail.Enabled = 1` | Document the keys, the empty-default behavior and the `itemId:count` item format |
+| `Arena.SeasonReward.Cleanup.Enabled` | Consumed by `RatedPvpMgr::SeasonCleanup`, but absent from `worldserver.conf.dist`; the default `true` enables cleanup | Document the switch and ship the existing default `1` |
+
+The regression `configuration_contract_regression.py` now also verifies that these live keys
+appear exactly once in their templates and that the code defaults match the documented values.
+
 ## Evidence
 
 - Local history: `62570817f5a48ce2c802ec4c18e56ef949f23619` added the loose top-level
@@ -40,7 +51,5 @@ the active pet-balance replacements.
 - Classify the remaining Playerbot keys individually. Absence of an exact
   string is not enough because this module constructs some names dynamically
   and also contains partially ported features.
-- Audit undocumented live settings (`StrictVersionCheck`, transfer-mail fields,
-  and the arena reward cleanup switch) before adding them to templates.
 - Revisit gameplay defaults separately from dead-key cleanup; a supported key
   can still have a WotLK-era value or comment.

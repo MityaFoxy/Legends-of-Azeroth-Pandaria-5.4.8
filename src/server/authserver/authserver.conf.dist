@@ -123,6 +123,16 @@ WrongPass.BanTime = 600
 WrongPass.BanType = 0
 
 #
+#    StrictVersionCheck
+#        Description: Require the client to prove its exact game build during authentication.
+#                     Enable only when the realm list contains matching build hashes for every
+#                     supported client platform; otherwise login is rejected.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+StrictVersionCheck = 0
+
+#
 #    BanExpiryCheckInterval
 #        Description: Time (in seconds) between checks for expired bans
 #        Default:     60

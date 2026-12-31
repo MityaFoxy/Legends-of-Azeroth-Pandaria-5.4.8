@@ -8,13 +8,21 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 config = (root / "src/server/worldserver/worldserver.conf.dist").read_text()
+auth_config = (root / "src/server/authserver/authserver.conf.dist").read_text()
 world = (root / "src/server/game/World/World.cpp").read_text()
 world_header = (root / "src/server/game/World/World.h").read_text()
 misc_handler = (root / "src/server/game/Handlers/MiscHandler.cpp").read_text()
+auth_session = (root / "src/server/authserver/Server/AuthSession.cpp").read_text()
+player = (root / "src/server/game/Entities/Player/Player.cpp").read_text()
+rated_pvp = (root / "src/server/game/Battlegrounds/RatedPvp.cpp").read_text()
+
+
+def assignment_count(text, key):
+    return len(re.findall(rf"^\s*{re.escape(key)}\s*=", text, re.MULTILINE))
 
 
 def has_assignment(key):
-    return re.search(rf"^\s*{re.escape(key)}\s*=", config, re.MULTILINE) is not None
+    return assignment_count(config, key) == 1
 
 
 dead_keys = (
@@ -61,5 +69,14 @@ for live_pet_key in (
 ):
     assert has_assignment(live_pet_key), f"live pet balance setting missing: {live_pet_key}"
     assert f'GetFloatDefault("{live_pet_key}", 100.0f)' in world
+
+# Live settings that were consumed by the core but missing from the templates.
+assert assignment_count(auth_config, "StrictVersionCheck") == 1
+assert 'GetBoolDefault("StrictVersionCheck", false)' in auth_session
+for transfer_key in ("TransferMail.Header", "TransferMail.Text", "TransferMail.Items"):
+    assert has_assignment(transfer_key), f"live transfer-mail setting missing: {transfer_key}"
+    assert f'GetStringDefault("{transfer_key}", "")' in player
+assert has_assignment("Arena.SeasonReward.Cleanup.Enabled")
+assert 'GetBoolDefault("Arena.SeasonReward.Cleanup.Enabled", true)' in rated_pvp
 
 print("MoP configuration contract passed")

@@ -58,6 +58,8 @@ Arena.BonusReward.GamesCount.RBG = 0
 Arena.BonusReward.Item.RBG = 0 
 Arena.BonusReward.MailTitle.RBG = 
 Arena.BonusReward.MailText.RBG = 
+# Enable or disable cleanup of arena season rewards when a season ends.
+Arena.SeasonReward.Cleanup.Enabled = 1
 Arena.SeasonReward.Cleanup.KeepWithAchievements = 2091
 Arena.SeasonReward.Cleanup.Achievements = 2093 2092 2090
 Arena.SeasonReward.Cleanup.Titles = 44 43 45
@@ -4533,6 +4535,25 @@ ShowInfoPlayer.kick = 1
 ShowInfoPlayer.mute = 1
 
 TransferMail.Enabled = 1
+
+#
+#    TransferMail.Header
+#        Description: Subject of the mail sent when a character is transferred.
+#                     An empty value disables the transfer mail even when TransferMail.Enabled = 1.
+#        Default:     "" - (Disabled)
+#
+#    TransferMail.Text
+#        Description: Body of the transfer mail. An empty value disables the mail.
+#        Default:     ""
+#
+#    TransferMail.Items
+#        Description: Space-separated items attached to the transfer mail.
+#                     Format: "itemId:count itemId:count". An empty value attaches no items.
+#        Default:     ""
+
+TransferMail.Header = ""
+TransferMail.Text = ""
+TransferMail.Items = ""
 
 XP.Kill.Difference = 10
 XP.Gather.Difference = 10
