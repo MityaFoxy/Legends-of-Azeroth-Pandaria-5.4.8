@@ -166,6 +166,14 @@ PASS этих проверок не означает, что найденные 
 
 ## Открытая проблема ресурсов Windwalker
 
+> **Коррекция 2026-12-31.** Проверка `npcbot spellcheck` показала, что GUID 37 и 70 имеют
+> специализацию 270 — **Mistweaver**, а не Windwalker (269). Отсутствие Rising Sun Kick у
+> Mistweaver ожидаемо и не доказывает дефект ресурсов Windwalker. Реальные Windwalker-боты
+> GUID 59 и 213 знают Jab, Blackout Kick, Rising Sun Kick и Tiger Palm. См.
+> `playerbot_monk_windwalker_audit_20261231.md`; для подтверждения executions нужен отдельный
+> боевой trace с записью результата `CheckCast` и энергии/chi.
+
+
 У GUID 37 и 70 зафиксировано соответственно 473 и 737 отказов Rising Sun
 Kick, все NO_POWER, ни одного OK. У обоих Jab и Blackout Kick имеют только
 USELESS/IMPOSSIBLE, без OK: Jab IMPOSSIBLE соответственно 496 и 739 раз.
